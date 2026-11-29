@@ -136,11 +136,15 @@ else
   if [ -z "$f" ]; then
     warn "Tying a knot: the field didn't open; skipped"
   else
+    # The emulator's keyboard can garble what adb types ('tPay he gas bill', 29 Nov 2026), so the
+    # words the field held before the turn are the reference, not the words the test meant to type
+    before=${f%%|*}
+    [ "$before" != "Pay the gas bill" ] && note "Tying a knot: the emulator typed '$before' (keyboard garbling, not the app)"
     adb shell settings put system user_rotation 1; sleep 4; shot tie-turned
     f=$(field "What to remember"); t=${f%%|*}; set -- ${f#*|}
     W=1568; H=1503   # the main screen turned
     if [ -z "$f" ]; then fail "Tying a knot: the field was gone after the turn"
-    elif [ "$t" != "Pay the gas bill" ]; then fail "Tying a knot: the words changed on the turn ('$t')"
+    elif [ -z "$before" ] || [ "$t" != "$before" ]; then fail "Tying a knot: the words changed on the turn ('$before' became '$t')"
     elif [ "$1" -lt 0 ] || [ "$2" -lt 0 ] || [ "$3" -gt $W ] || [ "$4" -gt $H ]; then fail "Tying a knot: the field was left off-screen after the turn ($1,$2 to $3,$4 on ${W}x$H)"
     else note "Tying a knot: the field kept its words and stayed on screen after the turn ($1,$2 to $3,$4)"; fi
     adb shell input keyevent KEYCODE_BACK
