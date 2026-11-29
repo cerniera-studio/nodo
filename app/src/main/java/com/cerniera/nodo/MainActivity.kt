@@ -1,5 +1,6 @@
 package com.cerniera.nodo
 
+import com.cerniera.kit.Tier
 import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
@@ -421,13 +422,10 @@ class MainActivity : Activity(), ThreadView.Listener {
         if (tieField != null) endTie()
         settingsSheet = Sheet.show(this, "Nodo") { s ->
             val ctx = this
-            s.body.addView(label("Feel"))
-            s.body.addView(Card(ctx).apply {
-                row(Row(ctx, "Sound", "Ticks, the crease, a knot pulled tight, the thread plucked. Quiet when the phone is on silent.",
-                    Toggle(ctx, Store.sound(ctx)) { Store.setSound(ctx, it); if (it) feel.tick() }))
-                row(Row(ctx, "Haptics", "The same moments, felt.", Toggle(ctx, Store.haptics(ctx)) { Store.setHaptics(ctx, it); if (it) feel.cinch() }))
-            })
-            s.body.addView(label("Reminders"))
+            // One settings order for every Cerniera app (29 Nov 2026), as in Fold Widgets
+            val order = com.cerniera.kit.SettingsOrder.Check.of(ctx)
+            order.at("Access", Tier.ACCESS)
+            s.body.addView(label("Access"))
             val exact = Reminders.canExact(ctx)
             val notes = notificationsOn()
             s.body.addView(Card(ctx).apply {
@@ -440,6 +438,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                 })
             })
+            order.at("Moments", Tier.APP)
             s.body.addView(label("Moments"))
             s.body.addView(Card(ctx).apply {
                 val home = Cues.homeNetwork(ctx)
@@ -465,8 +464,17 @@ class MainActivity : Activity(), ThreadView.Listener {
                 row(Row(ctx, "Apps", if (apps.isEmpty()) "Type \"next time I open Spotify, add the album\" and the knot waits for that app. Fold Taskbar tells Nodo when it opens."
                     else "Waiting for " + apps.joinToString(", ") + ". Fold Taskbar tells Nodo when one opens.", null))
             })
+            order.at("On the home screen", Tier.LOOK)
             s.body.addView(label("On the home screen"))
             widgetCard(s.body)
+            order.at("Feel", Tier.LOOK)
+            s.body.addView(label("Feel"))
+            s.body.addView(Card(ctx).apply {
+                row(Row(ctx, "Sound", "Ticks, the crease, a knot pulled tight, the thread plucked. Quiet when the phone is on silent.",
+                    Toggle(ctx, Store.sound(ctx)) { Store.setSound(ctx, it); if (it) feel.tick() }))
+                row(Row(ctx, "Haptics", "The same moments, felt.", Toggle(ctx, Store.haptics(ctx)) { Store.setHaptics(ctx, it); if (it) feel.cinch() }))
+            })
+            order.at("How it works", Tier.NOTES)
             s.body.addView(label("How it works"))
             listOf(
                 "Pull the loose end" to "A knot forms under your finger. Type what to remember; a time in the words (\"Friday 9\", \"in 20 min\", \"tomorrow at 3pm\") moves it there.",
