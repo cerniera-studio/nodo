@@ -235,9 +235,9 @@ class CueProvider : ContentProvider() {
     }
 
     /**
-     * The knots for a stretch of days, for Settimana's margins (23 Nov 2026): every knot in time
+     * The knots for a stretch of days (23 Nov 2026): every knot in time
      * due between `from` and `to` (epoch ms query parameters), done or not, and every open late
-     * knot whatever its day (Settimana gathers those on today). Words leave Nodo here only to apps
+     * knot whatever its day. Words leave Nodo here only to apps
      * holding com.cerniera.nodo.permission.NEXT, as /next. Knots waiting for a moment aren't sent.
      */
     private fun week(uri: Uri): Cursor {
