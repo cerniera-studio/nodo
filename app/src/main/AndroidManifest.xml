@@ -72,7 +72,7 @@
             android:name=".CueProvider"
             android:authorities="com.cerniera.nodo.cues"
             android:exported="true">
-            <!-- The next knot and the week's knots carry words: read by the family only, checked by
+            <!-- The next knot carries words: read by the family only, checked by
                  the caller's package in CueProvider (27 Nov 2026). A permission of Nodo's own was
                  granted only to apps installed after Nodo, so Fold Widgets installed first never
                  saw a knot (the widget audit found it). -->
