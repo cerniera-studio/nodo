@@ -34,7 +34,6 @@ import com.cerniera.kit.Row
 import com.cerniera.kit.Segmented
 import com.cerniera.kit.Sheet
 import com.cerniera.kit.Toggle
-import com.cerniera.kit.doctrineCard
 import com.cerniera.kit.endValue
 import com.cerniera.kit.pressable
 import com.cerniera.kit.primary
@@ -421,6 +420,15 @@ class MainActivity : Activity(), ThreadView.Listener {
     override fun settings() {
         if (tieField != null) endTie()
         settingsSheet = Sheet.show(this, "Nodo") { s ->
+            // How it works (30 Nov 2026): folded, first in the sheet, rather than at its foot. The
+            // thread's notes from the doctrine card join it; the doctrine now lives on the site only.
+            s.body.addView(howItWorks("Tying, moving and finishing knots", listOf(
+                "Pull the loose end" to "A knot forms under your finger. Type what to remember; a time in the words (\"Friday 9\", \"in 20 min\", \"tomorrow at 3pm\") moves it there.",
+                "Drag a knot" to "Along the thread to move it; across the crease to mark it done. The thread follows the finger while its neighbours slide to make room.",
+                "Stretch the thread" to "Spread today out or squeeze next week in. It eases back on its own.",
+                "Tap a knot" to "Later, weight, repeat, done or untie. The detail comes forward only then.",
+                "Moving fast" to "The day marks and times drop first, then the words, leaving knots sized by weight.",
+            )))
             val ctx = this
             // One settings order for every Cerniera app (29 Nov 2026), as in Fold Widgets
             val order = com.cerniera.kit.SettingsOrder.Check.of(ctx)
@@ -474,22 +482,6 @@ class MainActivity : Activity(), ThreadView.Listener {
                     Toggle(ctx, Store.sound(ctx)) { Store.setSound(ctx, it); if (it) feel.tick() }))
                 row(Row(ctx, "Haptics", "The same moments, felt.", Toggle(ctx, Store.haptics(ctx)) { Store.setHaptics(ctx, it); if (it) feel.cinch() }))
             })
-            order.at("How it works", Tier.NOTES)
-            s.body.addView(label("How it works"))
-            listOf(
-                "Pull the loose end" to "A knot forms under your finger. Type what to remember; a time in the words (\"Friday 9\", \"in 20 min\", \"tomorrow at 3pm\") moves it there.",
-                "Drag a knot" to "Along the thread to move it; across the crease to mark it done.",
-                "Stretch the thread" to "Spread today out or squeeze next week in. It eases back on its own.",
-                "Tap a knot" to "Later, weight, repeat, done or untie.",
-            ).forEach { (t, d) ->
-                s.body.addView(text(t, 15f, Kit.INK, 500), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
-                s.body.addView(text(d, 13.5f, Kit.MUTED, 400), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(3) })
-            }
-            s.body.addView(doctrineCard(listOf(
-                "Membrane" to "One thread hung through every knot. Drag one and the thread follows the finger while its neighbours slide to make room.",
-                "Concentrato" to "Moving fast, the day marks and times drop first, then the words, leaving knots sized by weight.",
-                "Giulietta" to "No add button: the loose end ties a knot, the crease marks it done, and the detail comes forward only when a knot is tapped.",
-            )), LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(26) })
         }
     }
 
@@ -719,3 +711,13 @@ class MainActivity : Activity(), ThreadView.Listener {
         })
     }
 }
+
+/** How it works (30 Nov 2026): a folded card of plain notes, near the top of the page. */
+fun android.content.Context.howItWorks(sub: String, notes: List<Pair<String, String>>): android.view.View =
+    com.cerniera.kit.Fold(this, "How it works", sub).apply {
+        val ctx = this@howItWorks
+        notes.forEachIndexed { i, (name, words) ->
+            body.addView(ctx.text(name, 15f, Kit.INK, 500), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.px(if (i == 0) 2 else 14) })
+            body.addView(ctx.text(words, 13.5f, Kit.MUTED, 400), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.px(3) })
+        }
+    }
