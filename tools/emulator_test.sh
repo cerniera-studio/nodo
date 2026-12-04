@@ -42,7 +42,7 @@ import re, json, html
 x = open("prefs.txt").read()
 m = re.search(r'name="knots">(.*?)</string>', x, re.S)
 k = json.loads(html.unescape(m.group(1))) if m else []
-c = [i for i in k if i["text"] == "Call back about the KYC role"]
+c = [i for i in k if i["text"] == "Book a haircut"]
 print("Dragged across the crease: done" if c and "done" in c[0] else "::error::the dragged knot was not marked done")
 PY
 
