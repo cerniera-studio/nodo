@@ -70,20 +70,21 @@ object Store {
     fun setSeenHint(c: Context) = prefs(c).edit().putBoolean("hint", true).apply()
 
     /** Example knots, for the emulator's screenshots only (opened with --es seed examples). */
+    /** The example thread: everyday sample reminders (4 Dec 2026), as shown on the studio's site. */
     fun examples(now: Long = System.currentTimeMillis(), z: ZoneId = ZoneId.systemDefault()): MutableList<Knot> {
         fun at(d: Long, h: Int, m: Int) = LocalDate.now(z).plusDays(d).atTime(h, m).atZone(z).toInstant().toEpochMilli()
         var id = 1
         fun k(text: String, due: Long, w: Int = 1, done: Long? = null, rep: String = Knot.NONE) = Knot(id++, text, due, w, done, rep)
         return mutableListOf(
-            k("Send S166 status note", now - 2 * HOUR - 10 * MIN, 3),
-            k("DataCamp: window functions", now - 5 * HOUR, 1, now - 4 * HOUR),
-            k("Reply to the recruiter", now - 26 * HOUR, 2, now - 25 * HOUR),
-            k("Call back about the KYC role", now + 40 * MIN, 2),
-            k("Gym: legs", now + 3 * HOUR, 1),
-            k("Chase the PSC filing", at(1, 9, 0), 2),
-            k("Book the Giulietta's service", at(2, 12, 30), 1),
-            k("Ring Mum", at(3, 18, 0), 2, rep = Knot.WEEKLY),
-            k("Renew the car insurance", at(6, 9, 0), 3),
+            k("Send the weekly update", now - 2 * HOUR - 10 * MIN, 3),
+            k("Water the plants", now - 5 * HOUR, 1, now - 4 * HOUR),
+            k("Reply to Sam", now - 26 * HOUR, 2, now - 25 * HOUR),
+            k("Book a haircut", now + 40 * MIN, 2),
+            k("Pick up dry cleaning", now + 3 * HOUR, 1),
+            k("Pay the electricity bill", at(1, 9, 0), 2),
+            k("Book the car service", at(2, 12, 30), 1),
+            k("Call home", at(3, 18, 0), 2, rep = Knot.WEEKLY),
+            k("Renew the passport", at(6, 9, 0), 3),
             k("Dentist", at(11, 10, 15), 1),
         )
     }
