@@ -48,6 +48,26 @@ PY
 
 # Tap a knot: its detail
 adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open next; sleep 4; shot detail
+# Ricorrenza: repeats typed in the words, kept, and shown in the detail (the chips, the day row, the line)
+for words in "pay rent on the 1st of every month" "gym every tue and thu at 7am"; do
+  adb shell am start -n $PKG/.MainActivity --es add "'$words'"; sleep 3
+done
+adb shell run-as $PKG cat shared_prefs/nodo.xml > prefs-repeat.txt
+python3 - <<'PY' | tee -a walk.txt > repeat-ids.txt
+import re, json, html
+x = open("prefs-repeat.txt").read()
+m = re.search(r'name="knots">(.*?)</string>', x, re.S)
+k = json.loads(html.unescape(m.group(1))) if m else []
+for text, want in (("Pay rent", "monthly:1"), ("Gym", "days:24")):
+    c = [i for i in k if i["text"] == text]
+    got = c[0].get("repeat") if c else None
+    print(f"Repeat kept: {text} {want} id={c[0]['id']}" if got == want else f"::error::{text}: repeat {got!r}, wanted {want}")
+PY
+for name in Pay Gym; do
+  id=$(grep "Repeat kept: $name" repeat-ids.txt | grep -o 'id=[0-9]*' | cut -d= -f2)
+  [ -n "$id" ] || continue
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --ei knot $id; sleep 4; shot repeat-$(echo $name | tr A-Z a-z)
+done
 # The widget at every size it can be given, from a 2x2 on the cover to the whole main screen,
 # with a full thread and with a single knot. Each is drawn at its true size and shown whole.
 adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open widget; sleep 4; shot widget

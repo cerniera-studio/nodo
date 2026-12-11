@@ -17,7 +17,11 @@ object Words {
     private val DN = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
     private val MN = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
-    class Parsed(val text: String, val due: Long?)
+    /**
+     * [repeat] is a repeat read from the words ("every month", "every Tue and Thu"), or null. A
+     * monthly or yearly one comes without its day: the caller keeps the knot's own (Knot.repeatFor).
+     */
+    class Parsed(val text: String, val due: Long?, val repeat: String? = null)
 
     private fun zdt(t: Long, z: ZoneId) = ZonedDateTime.ofInstant(Instant.ofEpochMilli(t), z)
     fun dayStart(t: Long, z: ZoneId = ZoneId.systemDefault()) = zdt(t, z).toLocalDate().atStartOfDay(z).toInstant().toEpochMilli()
@@ -94,8 +98,56 @@ object Words {
         }
         val wd = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
         var r: MatchResult?
-        r = cut(Regex("""\s(today|tonight|tomorrow|tmrw)\b""", I))
+
+        // ---- Ricorrenza (11 Dec 2026): repeats in the words ---------------------------------
+        var repeat: String? = null
+        var dom: Int? = null
+        val dayWord = """(?:sun|mon|tue|tues|wed|thu|thur|thurs|fri|sat)(?:day|nesday|rsday|urday|sday)?s?"""
+        // "every Tuesday and Thursday", "on Mondays", "every mon, wed & fri": one day is weekly, more
+        // are chosen days. The phrase gives way to its first coming day, so "every Friday 9" still
+        // reads its hour. A single "on Friday" is a date, not a repeat, and is left alone.
+        r = Regex("""\s(every|each|on)\s+($dayWord(?:\s*(?:,|and|&|\+)?\s*$dayWord)*)\b""", I).find(s)
         if (r != null) {
+            val tokens = Regex(dayWord, I).findAll(r.groupValues[2]).map { it.value.lowercase() }.toList()
+            val names = tokens.map { wd.indexOf(it.take(3)) + 1 }.filter { it > 0 }.toSortedSet()
+            val meant = r.groupValues[1].lowercase() != "on" || names.size > 1 || tokens.any { it.endsWith("days") }
+            if (meant && names.isNotEmpty()) {
+                repeat = if (names.size == 1) Knot.WEEKLY else Knot.daysOf(names)
+                val today = n.dayOfWeek.value
+                // TemporalAdjusters.next below never lands on today, so neither does the first turn
+                val first = names.minByOrNull { (it - today + 6) % 7 }!!
+                s = s.replaceRange(r.range, " " + wd[first - 1] + " ")
+            }
+        }
+        if (repeat == null) {
+            val forms = listOf(
+                Knot.FORTNIGHTLY to """\s(?:every|each)\s+(?:2|two|other|second)\s+weeks?\b|\s(?:fortnightly|bi-?weekly)\s*$""",
+                Knot.WEEKDAYS to """\s(?:every|each)\s+(?:week\s*day|weekday)s?\b|\son\s+weekdays\b""",
+                Knot.DAILY to """\s(?:every|each)\s+(?:single\s+)?day\b|\severy\s*day\b|\sdaily\s*$""",
+                Knot.WEEKLY to """\s(?:every|each)\s+week\b|\sweekly\s*$""",
+                Knot.MONTHLY to """\s(?:every|each)\s+month\b|\smonthly\s*$""",
+                Knot.YEARLY to """\s(?:every|each)\s+year\b|\s(?:yearly|annually)\s*$""",
+            )
+            for ((kind, re) in forms) if (cut(Regex(re, I)) != null) { repeat = kind; break }
+        }
+        // A day of the month: "on the 1st", "every 15th", "the 1st of every month" (repeats monthly)
+        val ofMonth = """(?!\s+(?:of\s+)?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))"""
+        r = cut(Regex("""\s(?:on\s+)?(every|each|the)\s+(\d{1,2})(?:st|nd|rd|th)\b$ofMonth(\s+of(?:\s+(?:every|each|the)\s+month)?\b)?""", I))
+        if (r != null) {
+            val d = r.groupValues[2].toInt()
+            if (d in 1..31) {
+                dom = d
+                if (r.groupValues[1].lowercase() != "the" || r.groupValues[3].contains("month", true)) repeat = Knot.MONTHLY
+            }
+        }
+        if (repeat == Knot.MONTHLY && r == null) cut(Regex("""\s+on\s*$""", I))
+        r = if (dom != null) null else cut(Regex("""\s(today|tonight|tomorrow|tmrw)\b""", I))
+        if (dom != null) {
+            // The next such day still to come (today counts until the time passes), on a short month its last day
+            fun on(m: LocalDate) = m.withDayOfMonth(minOf(dom!!, m.lengthOfMonth()))
+            val thisMonth = on(n.toLocalDate().withDayOfMonth(1))
+            date = if (thisMonth.isBefore(n.toLocalDate())) on(n.toLocalDate().withDayOfMonth(1).plusMonths(1)) else thisMonth
+        } else if (r != null) {
             val w = r.groupValues[1].lowercase()
             date = n.toLocalDate().let { if (w.startsWith("tom") || w == "tmrw") it.plusDays(1) else it }
             if (w == "tonight") h = 19
@@ -147,10 +199,20 @@ object Words {
                 }
             }
         }
+        // The repeat said last, once the time is gone: "pay rent monthly 9am"
+        if (repeat == null) {
+            for ((kind, re) in listOf(Knot.FORTNIGHTLY to """\s(?:fortnightly|bi-?weekly)\s*$""", Knot.DAILY to """\sdaily\s*$""",
+                    Knot.WEEKLY to """\sweekly\s*$""", Knot.MONTHLY to """\smonthly\s*$""", Knot.YEARLY to """\s(?:yearly|annually)\s*$"""))
+                if (cut(Regex(re, I)) != null) { repeat = kind; break }
+        }
         val hour = h?.coerceIn(0, 23)
         val due: Long? = when {
             rel != null -> now + rel!!
-            date != null -> date!!.atTime(LocalTime.of(hour ?: 9, if (hour != null) m.coerceIn(0, 59) else 0)).atZone(z).toInstant().toEpochMilli()
+            date != null -> date!!.atTime(LocalTime.of(hour ?: 9, if (hour != null) m.coerceIn(0, 59) else 0)).atZone(z)
+                // A day of this month whose time has passed today: the next month's
+                .let { if (dom != null && !it.isAfter(n)) date!!.withDayOfMonth(1).plusMonths(1).let { nm -> nm.withDayOfMonth(minOf(dom!!, nm.lengthOfMonth())) }
+                    .atTime(LocalTime.of(hour ?: 9, if (hour != null) m.coerceIn(0, 59) else 0)).atZone(z) else it }
+                .toInstant().toEpochMilli()
             hour != null -> {
                 var t = n.toLocalDate().atTime(LocalTime.of(hour, m.coerceIn(0, 59))).atZone(z)
                 if (!t.isAfter(n)) t = t.plusDays(1)
@@ -158,8 +220,13 @@ object Words {
             }
             else -> null
         }
+        // Weekdays or chosen days given only a time: the first turn waits for one of those days
+        val onDays = repeat?.let { Knot.days(it) }.orEmpty()
+        val first = if (due != null && onDays.isNotEmpty()) {
+            var t = zdt(due, z); while (t.dayOfWeek.value !in onDays) t = t.plusDays(1); t.toInstant().toEpochMilli()
+        } else due
         val text = s.replace(Regex("""\s+(at|on|by)\s*$""", I), " ").replace(Regex("""^\s*(at|on|by)\s+""", I), " ")
             .replace(Regex("""\s{2,}"""), " ").trim()
-        return Parsed(if (text.isEmpty()) "" else text[0].uppercase() + text.substring(1), due)
+        return Parsed(if (text.isEmpty()) "" else text[0].uppercase() + text.substring(1), first, repeat)
     }
 }
