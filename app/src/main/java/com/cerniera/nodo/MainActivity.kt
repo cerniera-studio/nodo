@@ -137,7 +137,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         i ?: return
         i.getStringExtra("add")?.let { s ->
             val q = cued(s); val p = Words.parse(q.first, System.currentTimeMillis())
-            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = if (p.due == null) q.second else null); changed()
+            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = if (p.due == null) q.second else null).also { repeatFrom(it, p) }; changed()
         }
         // The emulator test sends a moment as the family's apps will
         i.getStringExtra("cue")?.let { what -> Cues.fire(this, what); knots.clear(); knots += Store.load(this); thread.kick() }
@@ -249,6 +249,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         if (p.text.isEmpty()) { knots.remove(k); feel.slip() }
         else {
             k.text = p.text; p.due?.let { k.due = it; feel.tick() }; k.pending = false
+            repeatFrom(k, p)
             // A moment in the words ("when I'm home"): the knot waits for it, unless a time was given too
             if (q.second != null && p.due == null) { k.cue = q.second; feel.tick() }
             Store.setSeenHint(this)
@@ -333,8 +334,9 @@ class MainActivity : Activity(), ThreadView.Listener {
             fun commit() {
                 val q = cued(text.toString())
                 val p = Words.parse(q.first, System.currentTimeMillis())
-                if (p.text.isNotEmpty() && (p.text != k.text || p.due != null || q.second != null)) {
+                if (p.text.isNotEmpty() && (p.text != k.text || p.due != null || q.second != null || p.repeat != null)) {
                     k.text = p.text; p.due?.let { k.due = it; k.done = null; k.cue = null }
+                    repeatFrom(k, p)
                     if (q.second != null && p.due == null) { k.cue = q.second; k.done = null }
                     changed()
                 }
@@ -364,9 +366,7 @@ class MainActivity : Activity(), ThreadView.Listener {
             Store.save(this, knots); thread.kick()
         })
         body.addView(label("Repeat"))
-        body.addView(Segmented(this, listOf("Once", "Daily", "Mon–Fri", "Weekly"), Knot.REPEATS.indexOf(k.repeat).coerceAtLeast(0)) { i ->
-            k.repeat = Knot.REPEATS[i]; Store.save(this, knots); thread.kick()
-        })
+        repeatChooser(body, k)
 
         val acts = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, px(16), 0, 0) }
         acts.addView(primary(if (k.done != null) "Not done" else "Done") {
@@ -383,6 +383,81 @@ class MainActivity : Activity(), ThreadView.Listener {
         })
         if (panelTransient) acts.addView(ghost("Close") { closeDetail() })
         body.addView(acts)
+    }
+
+    // ---- Ricorrenza: repeats (11 Dec 2026) -------------------------------------------------
+
+    /** A repeat read from the words onto [k]: monthly and yearly keep the day the knot now sits on. */
+    private fun repeatFrom(k: Knot, p: Words.Parsed) {
+        val r = p.repeat ?: return
+        k.repeat = when (Knot.kind(r)) { Knot.MONTHLY, Knot.YEARLY -> Knot.repeatFor(Knot.kind(r), k.due); else -> r }
+    }
+
+    /**
+     * The repeat chips: Once, Daily, Mon–Fri, Weekly, Every 2 weeks, Monthly, Yearly, Days. They
+     * scroll sideways as Later's do, so the cover keeps them on one line. Days opens a row of seven
+     * under them; below, one quiet line says the repeat in words ("Every month on the 31st…").
+     */
+    private fun repeatChooser(body: LinearLayout, k: Knot) {
+        val kinds = Knot.KINDS
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val dayRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(6), 0, 0) }
+        val line = text("", 12.5f, 0xFFA9A496.toInt(), 400).apply { setPadding(0, px(6), 0, 0) }
+        val days = mutableSetOf<Int>()
+        // Days keeps its row open even while one weekday-set happens to match a preset
+        var daysOpen = Knot.kind(k.repeat) == Knot.DAYS
+        fun chosen() = if (daysOpen) Knot.DAYS else Knot.kind(k.repeat).let { if (it in kinds) it else Knot.NONE }
+        lateinit var paint: () -> Unit
+        fun set(r: String) { k.repeat = r; Store.save(this, knots); thread.kick(); paint() }
+
+        kinds.forEachIndexed { i, kind ->
+            chips.addView(chip(Knot.KIND_NAMES[i]) {
+                feel.tick()
+                if (kind == Knot.DAYS) {
+                    daysOpen = true
+                    days.clear(); days += Knot.days(k.repeat).ifEmpty { Knot.days(Knot.repeatFor(Knot.DAYS, k.due)) }
+                    set(Knot.daysOf(days))
+                } else { daysOpen = false; set(Knot.repeatFor(kind, k.due)) }
+            }, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = px(6) })
+        }
+        val dn = listOf("M", "T", "W", "T", "F", "S", "S"); val full = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        for (d in 1..7) dayRow.addView(chip(dn[d - 1], round = true) {
+            if (d in days) { if (days.size > 1) { days -= d; feel.tick(0.5f) } } else { days += d; feel.tick(0.8f) }
+            set(Knot.daysOf(days))
+        }.apply { contentDescription = full[d - 1] }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (d > 1) marginStart = px(4) })
+
+        paint = {
+            val c = chosen()
+            for (i in 0 until chips.childCount) selectChip(chips.getChildAt(i) as TextView, kinds[i] == c)
+            if (daysOpen) { days.clear(); days += Knot.days(k.repeat) }
+            for (d in 1..7) selectChip(dayRow.getChildAt(d - 1) as TextView, d in days)
+            dayRow.visibility = if (daysOpen) View.VISIBLE else View.GONE
+            val words = Knot.repeatLine(k.repeat)
+            line.text = words ?: ""; line.visibility = if (words == null) View.GONE else View.VISIBLE
+        }
+        paint()
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) }
+        body.addView(scroll); body.addView(dayRow, LinearLayout.LayoutParams(-1, -2)); body.addView(line)
+        // Bring the chosen chip into view, so a monthly knot doesn't open with Monthly off the edge
+        scroll.post { chips.getChildAt(kinds.indexOf(chosen()).coerceAtLeast(0))?.let { scroll.scrollTo(maxOf(0, it.left - px(24)), 0) } }
+    }
+
+    /** A chip as Later's, with a 48 dp tap target round a 36 dp pill (Collaudo's tap rule). */
+    private fun chip(s: String, round: Boolean = false, go: () -> Unit) = text(s, 13.5f, Kit.Fixed.IVORY, 400).apply {
+        gravity = Gravity.CENTER; minHeight = px(48); minWidth = if (round) px(40) else 0
+        setPadding(if (round) 0 else px(13), 0, if (round) 0 else px(13), 0)
+        pressable(); setOnClickListener { go() }
+    }
+
+    private fun selectChip(t: TextView, on: Boolean) {
+        val pill = rounded(if (on) withAlpha(Kit.Fixed.CHAMPAGNE, 0.2f) else 0xFF101613.toInt(), px(18).toFloat(),
+            withAlpha(Kit.Fixed.CHAMPAGNE, if (on) 0.7f else 0.18f), px(1))
+        // An inset background brings its insets in as padding: keep the chip's own
+        val (l, r) = t.paddingLeft to t.paddingRight
+        t.background = android.graphics.drawable.InsetDrawable(pill, 0, px(6), 0, px(6))
+        t.setPadding(l, 0, r, 0)
+        t.setTextColor(if (on) Kit.Fixed.CHAMPAGNE else Kit.Fixed.IVORY)
+        t.isSelected = on
     }
 
     private fun later(now: Long): List<Pair<String, Long>> {
@@ -427,6 +502,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                 "Drag a knot" to "Along the thread to move it; across the crease to mark it done. The thread follows the finger while its neighbours slide to make room.",
                 "Stretch the thread" to "Spread today out or squeeze next week in. It eases back on its own.",
                 "Tap a knot" to "Later, weight, repeat, done or untie. The detail comes forward only then.",
+                "Repeats" to "Type them in the words (\"every month\", \"on the 1st of every month\", \"every Tue and Thu\", \"every other week\") or choose one in a knot's detail. A monthly knot keeps its day; in a shorter month it falls on the last day.",
                 "Moving fast" to "The day marks and times drop first, then the words, leaving knots sized by weight.",
             )))
             val ctx = this
