@@ -452,7 +452,10 @@ class MainActivity : Activity(), ThreadView.Listener {
     private fun selectChip(t: TextView, on: Boolean) {
         val pill = rounded(if (on) withAlpha(Kit.Fixed.CHAMPAGNE, 0.2f) else 0xFF101613.toInt(), px(18).toFloat(),
             withAlpha(Kit.Fixed.CHAMPAGNE, if (on) 0.7f else 0.18f), px(1))
+        // An inset background brings its insets in as padding: keep the chip's own
+        val (l, r) = t.paddingLeft to t.paddingRight
         t.background = android.graphics.drawable.InsetDrawable(pill, 0, px(6), 0, px(6))
+        t.setPadding(l, 0, r, 0)
         t.setTextColor(if (on) Kit.Fixed.CHAMPAGNE else Kit.Fixed.IVORY)
         t.isSelected = on
     }
