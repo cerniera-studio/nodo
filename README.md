@@ -10,6 +10,10 @@ gathers against the crease in rosso until it is done or moved.
   "in 20 min", "tomorrow at 3pm") moves the knot there.
 - **Drag a knot** along the thread to move it, or across the crease to mark it done.
 - **Stretch the thread** to spread today out or squeeze next week in.
+- **A knot's weight is its hold.** Light speaks once. Firm comes back once, 15 minutes later, if you
+  ignore it. Tight comes back after 15 minutes, then 30, then every hour, until you tie it off or
+  move it; at night it waits for 07:00 unless it was tied for that night. Knots that came due while
+  the phone was off arrive together when it's back on.
 - **Tap a knot** for Later, Weight, Repeat, Done and Untie. **Tap the name** for settings.
 
 Every build on `main` publishes a release with `Nodo.apk`; other branches publish a pre-release.

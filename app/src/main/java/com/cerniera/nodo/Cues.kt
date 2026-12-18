@@ -68,6 +68,7 @@ object Cues {
             k.cue = null; k.due = now
             Reminders.notify(c, k, why)
         }
+        Tenuta.said(c, due, now)
         Store.save(c, knots)
         android.util.Log.i("Nodo", "moment $what untied ${due.size} knot(s)")
         return due.size
@@ -190,6 +191,7 @@ class CueReceiver : BroadcastReceiver() {
                     i.getStringExtra("app") != null -> Cues.fire(c, "app:" + i.getStringExtra("app"))
                     i.getStringExtra("place") == Knot.HOME -> Cues.fire(c, Knot.HOME)
                 }
+                Store.outside()
             } finally { pending.finish() }
         }.start()
     }

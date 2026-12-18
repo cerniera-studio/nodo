@@ -137,6 +137,69 @@ for i in 1 2; do adb shell input swipe 540 1700 540 500 300; sleep 1; done; shot
 adb shell cmd statusbar collapse
 adb shell wm size reset; adb shell wm density reset
 
+# Tenuta (18 Dec 2026): weight decides what happens after a knot is ignored. The clock is put at
+# midday, so the night rule never hides a return; "age" makes the records older rather than waiting.
+h=$((10#$(date -u +%H) - 12)); tz=Etc/GMT; [ $h -ne 0 ] && tz=$(printf 'Etc/GMT%+d' $h)
+adb shell cmd alarm set-timezone $tz; note "Tenuta: time zone $(adb shell getprop persist.sys.timezone), $(adb shell date +%H:%M)"
+adb shell wm density 320; adb shell wm size 823x1920; sleep 3
+shade() { adb shell cmd statusbar expand-notifications; sleep 2; }
+sweep() { shade; tap_text "Clear all"; sleep 2; adb shell cmd statusbar collapse; sleep 1; }
+posted() { adb shell dumpsys notification --noredact | sed -n '/Notification List/,/^  [A-Z].*:$/p'; }
+came() { adb logcat -d -s Nodo:I | grep "came back" | tail -1 | grep -o '[0-9]* knot(s) came back'; }
+adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed none; sleep 3
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min light one'" --ei weight 1; sleep 1
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min firm one'" --ei weight 2; sleep 1
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min tight one'" --ei weight 3; sleep 1
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min tight two'" --ei weight 3; sleep 1
+adb shell input keyevent KEYCODE_HOME; sleep 90
+shade; shot tenuta-first; adb shell cmd statusbar collapse
+adb logcat -d -s Nodo:I | grep -c "notifying" | sed 's/^/  Tenuta: knots that spoke when due (with the two before): /' >> walk.txt
+sweep
+posted | grep -q "ight one" && note "::error::Tenuta: the first notifications were not cleared" || note "Tenuta: the four swiped away"
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity --ei age 16; sleep 2; adb shell input keyevent KEYCODE_HOME; sleep 8
+got=$(came); [ "$got" = "3 knot(s) came back" ] && note "Tenuta: after 15 min, Firm and both Tight came back together" || note "::error::Tenuta: first return was '$got', wanted 3 knots"
+posted > notes-tenuta.txt
+grep -q "3 knots still tied" notes-tenuta.txt && note "Tenuta: one summary, 3 knots still tied" || note "::error::Tenuta: no shared summary"
+grep -q "Light one" notes-tenuta.txt && note "::error::Tenuta: Light came back" || note "Tenuta: Light stayed quiet"
+shade; shot tenuta-return; adb shell cmd statusbar collapse; sweep
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity --ei age 31; sleep 2; adb shell input keyevent KEYCODE_HOME; sleep 8
+got=$(came); [ "$got" = "2 knot(s) came back" ] && note "Tenuta: after 30 more, only the Tight two" || note "::error::Tenuta: second return was '$got', wanted 2 knots"
+# One tied off in Nodo: its notification goes and it stays gone
+adb shell am start -n $PKG/.MainActivity --ei knot 3; sleep 3; shot tenuta-tight
+adb shell input swipe 540 1500 540 700 300; sleep 1; tap_text "Done"; sleep 2
+adb logcat -c
+adb shell am start -n $PKG/.MainActivity --ei age 61; sleep 2; adb shell input keyevent KEYCODE_HOME; sleep 8
+got=$(came); [ "$got" = "1 knot(s) came back" ] && note "Tenuta: one tied off, the other still returns" || note "::error::Tenuta: third return was '$got', wanted 1 knot"
+posted | grep -q "Tight one" && note "::error::Tenuta: a finished knot is still in the shade" || note "Tenuta: the finished knot left the shade"
+sweep
+
+# Knots that came due while the phone was off: alarms lost, then the restart
+adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed none; sleep 3
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min missed one'"; sleep 1
+adb shell am start -n $PKG/.MainActivity --es add "'in 1 min missed two'"; sleep 1
+adb shell am force-stop $PKG; sleep 75
+adb root; sleep 3; adb wait-for-device
+adb shell am broadcast -a android.intent.action.BOOT_COMPLETED --include-stopped-packages -p $PKG; sleep 5
+posted | grep -q "2 knots came due while the phone was off" && note "Tenuta: missed knots arrived together after the restart" || note "::error::Tenuta: the missed knots did not arrive"
+shade; shot tenuta-missed; adb shell cmd statusbar collapse; sweep
+adb unroot; sleep 3; adb wait-for-device
+
+# How a knot looks as it comes back: the example thread, never returned and returned four times, in every shape
+for s in cover:320:823x1920 cover-turned:320:1920x823 main:280:1503x1568 main-turned:280:1568x1503; do
+  IFS=: read -r name den size <<< "$s"
+  adb shell wm density $den; adb shell wm size $size; sleep 3
+  for r in 0 4; do
+    adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed examples --ei age 1 --ei returns $r; sleep 4; shot tenuta-$name-$r
+  done
+  adb shell am start -n $PKG/.MainActivity --ei knot 1; sleep 3; shot tenuta-$name-detail
+done
+adb shell cmd alarm set-timezone UTC
+adb shell wm size reset; adb shell wm density reset
+# The launcher has been through every shape: start it afresh, or it may hang at the pin dialog
+adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 2; adb shell input keyevent HOME; sleep 10; tap_text "Wait"; sleep 2
+
 # Following Fold Widgets' look: install its latest release beside Nodo, and see Nodo's settings read it
 FW_URL=https://github.com/cerniera-studio/fold-widgets/releases/latest/download/FoldWidgets.apk
 [ -n "$FW_TAG" ] && FW_URL=https://github.com/cerniera-studio/fold-widgets/releases/download/$FW_TAG/FoldWidgets.apk
