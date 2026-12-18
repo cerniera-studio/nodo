@@ -39,6 +39,9 @@ import kotlin.math.tanh
  * Giulietta: no add button. Pull the loose end and a knot forms under the finger; drag a knot
  * across the crease to mark it done; its detail comes forward only when it is tapped.
  *
+ * Tenuta: each time an ignored knot comes back it is drawn closer to the crease and cinched a little
+ * harder; the thread either side of it goes taut, and its neighbour is drawn in with it.
+ *
  * Drawn in dp: the canvas is scaled by the density, and touches are divided by it.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -66,6 +69,20 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
 
     var knots: MutableList<Knot> = mutableListOf()
         set(v) { field = v; vis.clear(); kick() }
+    /** The same thread after a change from outside: knots keep their places and slide, and one that came back is tugged. */
+    fun renew(list: MutableList<Knot>) {
+        val places = HashMap(vis)
+        knots = list
+        val n = now(); val ids = list.map { it.id }.toSet()
+        places.filterKeys { it in ids }.let { vis.putAll(it) }
+        for (k in list) { val p = pull(k, n); if (p > (pulls[k.id] ?: 0f)) vis[k.id]?.let { it.va -= 5f }; pulls[k.id] = p }
+        kick()
+    }
+    private val pulls = HashMap<Int, Float>()
+    /** A finger has a knot or the loose end in hand. */
+    fun held() = drag != null || downKnot != null || pulling
+    private fun pull(k: Knot, n: Long) = Tenuta.pull(k, Tenuta.holds(context), n)
+
     /** The knot shown in the lower half on the main screen turned. */
     var selected: Int? = null
         set(v) { field = v; invalidate() }
@@ -152,7 +169,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
 
     private fun axisFor(k: Knot, n: Long): Float = when {
         k.done != null -> g.now + off(k.done!! - n)
-        k.late(n) -> g.now + g.gap * 0.42f
+        k.late(n) -> g.now + g.gap * 0.42f * (1f - 0.45f * pull(k, n))
         // Waiting for a moment: just ahead of now, where it will be untied
         k.cue != null -> g.now + g.gap * 1.1f
         else -> g.now + off(k.due - n)
@@ -171,11 +188,11 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         }
         val gap = g.gap * min(1f, 0.55f + 0.45f * z)
         val floor = g.gap * 0.42f
-        class Slot(val k: Knot, var o: Float)
+        class Slot(val k: Knot, var o: Float) { val pull = pull(k, n) }
         fun relax(arr: List<Pair<Knot, Float>>, dir: Float): List<Slot> {
             val q = arr.map { Slot(it.first, dir * (it.second - g.now)) }.sortedBy { it.o }
             val pin = q.indexOfFirst { drag?.k === it.k }
-            for (i in q.indices) { if (i == pin) continue; q[i].o = max(q[i].o, if (i > 0) q[i - 1].o + gap else floor) }
+            for (i in q.indices) { if (i == pin) continue; q[i].o = max(q[i].o, if (i > 0) q[i - 1].o + gap * (1f - 0.12f * q[i - 1].pull) else floor * (1f - 0.45f * q[i].pull)) }
             if (pin >= 0) for (i in pin - 1 downTo 0) q[i].o = max(min(q[i].o, q[i + 1].o - gap), min(floor, q[i + 1].o - 6f))
             q.forEach { it.o = g.now + dir * it.o }
             return q
@@ -305,16 +322,29 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         val pts = knots.map { k -> val vv = v(k); Triple(vv.a, vv.p, k) }.sortedBy { it.first }
         val endA = g.end + (if (pulling) pullOff else 0f); val endP = if (pulling) pullP else 0f
         val chain = ArrayList<PointF>().apply { add(PointF(g.start, 0f)); pts.forEach { add(PointF(it.first, it.second)) }; add(PointF(endA, endP)) }
-        path.reset()
-        var p0 = pt(chain[0].x, chain[0].y); path.moveTo(p0.x, p0.y)
-        for (i in 1 until chain.size) {
-            val p1 = pt(chain[i].x, chain[i].y)
-            val sag = if (g.o == O.H) min(16f, abs(chain[i].x - chain[i - 1].x) * 0.05f) / max(0.6f, z) else 0f
-            path.quadTo((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 + sag, p1.x, p1.y); p0 = p1
+        // A knot that keeps coming back pulls the thread either side of it taut: the sag goes, the
+        // strand draws finer and catches the light, and its twist opens out as the fibres line up
+        val tense = FloatArray(chain.size) { i -> if (i == 0 || i > pts.size) 0f else pull(pts[i - 1].third, n) }
+        fun strand(from: (Float) -> Boolean, t: Float) {
+            path.reset()
+            var p0 = pt(chain[0].x, chain[0].y); path.moveTo(p0.x, p0.y)
+            var any = false
+            for (i in 1 until chain.size) {
+                val p1 = pt(chain[i].x, chain[i].y); val ti = max(tense[i - 1], tense[i])
+                if (from(ti)) {
+                    any = true
+                    val sag = if (g.o == O.H) min(16f, abs(chain[i].x - chain[i - 1].x) * 0.05f) / max(0.6f, z) * (1f - ti) else 0f
+                    path.quadTo((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 + sag, p1.x, p1.y)
+                } else path.moveTo(p1.x, p1.y)
+                p0 = p1
+            }
+            if (!any) return
+            stroke.pathEffect = null; stroke.strokeWidth = 1.5f - 0.3f * t; stroke.color = withAlpha(ivory, 0.62f + 0.34f * t); c.drawPath(path, stroke)
+            stroke.pathEffect = android.graphics.DashPathEffect(floatArrayOf(2f + 3f * t, 6f + 8f * t), 0f); stroke.color = withAlpha(champ, 0.45f + 0.2f * t); c.drawPath(path, stroke)
+            stroke.pathEffect = null
         }
-        stroke.pathEffect = null; stroke.strokeWidth = 1.5f; stroke.color = withAlpha(ivory, 0.62f); c.drawPath(path, stroke)
-        stroke.pathEffect = android.graphics.DashPathEffect(floatArrayOf(2f, 6f), 0f); stroke.color = withAlpha(champ, 0.45f); c.drawPath(path, stroke)
-        stroke.pathEffect = null
+        strand({ it == 0f }, 0f)
+        for (t in tense.filter { it > 0f }.distinct()) strand({ it == t }, t)
 
         // The loose end, frayed
         val e = pt(endA, endP)
@@ -343,13 +373,17 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             val vv = v(k); val p = pt(a, pp)
             val isLate = k.late(n); val held = drag?.k === k
             val done = k.done != null || (held && drag!!.across); val isNext = k === nextK
+            val grip = if (done || held) 0f else pull(k, n)
             val r = (4.2f + k.weight * 1.6f) * (1f + (k.weight - 1) * 0.45f * conc) * (if (vv.coil) 0.6f else 1f) * (if (held) 1.25f else 1f)
             val body = when { done -> faint; isLate -> rosso; isNext -> champ; else -> ivory }
             c.save(); c.translate(p.x, p.y); if (g.o == O.V) c.rotate(90f)
             if ((isLate || isNext || k.id == selected) && !done) {
-                paint.shader = RadialGradient(0f, 0f, r * 4.2f, withAlpha(if (isLate) rosso else champ, if (isLate) 0.42f else 0.28f), 0, Shader.TileMode.CLAMP)
-                c.drawCircle(0f, 0f, r * 4.2f, paint); paint.shader = null
+                val gr = r * (4.2f + 0.8f * grip)
+                paint.shader = RadialGradient(0f, 0f, gr, withAlpha(if (isLate) rosso else champ, if (isLate) 0.42f + 0.16f * grip else 0.28f), 0, Shader.TileMode.CLAMP)
+                c.drawCircle(0f, 0f, gr, paint); paint.shader = null
             }
+            // Cinched: the same cord drawn into a shorter, rounder knot, its turns closed up
+            if (grip > 0f) c.scale(1f - 0.16f * grip, 1f + 0.06f * grip)
             fun bump(cx: Float) {
                 path.reset(); path.moveTo(cx - r * 2.1f, 0f)
                 path.cubicTo(cx - r * 1.1f, -r * 0.25f, cx - r * 0.9f, -r, cx, -r)
@@ -375,7 +409,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             paint.typeface = if (big) sans4 else sans3; paint.textSize = tsz
             val maxW = if (g.right) w - g.cross - 46f - ins.right else if (g.tiers == 4) 178f else min(190f, g.gap * 2 - 16f)
             val lines = wrap(k.text, maxW, if (big) 3 else 2)
-            val sub = Words.whenLine(k, n)
+            val sub = Words.whenLine(k, n) + if (isLate) Tenuta.tail(Tenuta.next(k, knots, Tenuta.holds(context), n)) else ""
             val subCol = when { isLate -> rossoHi; done -> faint; else -> champ }
             val lh = tsz + 4f
             if (g.right) {
@@ -385,7 +419,9 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             } else {
                 val tier = i % g.tiers; val above = tier % 2 == 0; val far = if (tier >= 2) 84f else 0f
                 paint.typeface = if (big) sans4 else sans3; paint.textSize = tsz
-                val half = max(lines.maxOf { paint.measureText(it) }, 70f) / 2
+                var wide = max(lines.maxOf { paint.measureText(it) }, 70f)
+                if (isLate) { paint.typeface = sans4; paint.textSize = 11.5f; wide = max(wide, paint.measureText(sub)) }
+                val half = wide / 2
                 val x = p.x.coerceIn(half + 14f + ins.left, w - half - 14f - ins.right)
                 val block = lines.size * lh + 15f
                 val top = if (above) p.y - 22f - far - block + tsz else p.y + 30f + far + tsz * 0.8f

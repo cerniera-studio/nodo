@@ -45,6 +45,13 @@ object Store {
         runCatching { c.sendBroadcast(android.content.Intent("com.cerniera.MOMENTO_REFRESH").setPackage("com.fergusonconsultancy.foldwidgets")) }
     }
 
+    /**
+     * Nodo, while it is on screen, hears that the thread changed from outside it (a notification's
+     * Done, a knot coming back), so it never saves an old copy over what was just tied off.
+     */
+    var watcher: (() -> Unit)? = null
+    fun outside() { android.os.Handler(android.os.Looper.getMainLooper()).post { watcher?.invoke() } }
+
     fun newId(knots: List<Knot>) = (knots.maxOfOrNull { it.id } ?: 0) + 1
 
     /** Marks [k] done; a repeating knot passes its repeat on to a fresh knot at the next turn. */

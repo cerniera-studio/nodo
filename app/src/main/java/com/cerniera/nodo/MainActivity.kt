@@ -137,8 +137,10 @@ class MainActivity : Activity(), ThreadView.Listener {
         i ?: return
         i.getStringExtra("add")?.let { s ->
             val q = cued(s); val p = Words.parse(q.first, System.currentTimeMillis())
-            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = if (p.due == null) q.second else null).also { repeatFrom(it, p) }; changed()
+            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = if (p.due == null) q.second else null).also { repeatFrom(it, p); it.weight = i.getIntExtra("weight", 1) }; changed()
         }
+        // Test only (Tenuta): late knots as if they last spoke this many minutes earlier, after so many returns
+        if (i.hasExtra("age")) { Tenuta.age(this, i.getIntExtra("age", 0), if (i.hasExtra("returns")) i.getIntExtra("returns", 0) else null); Reminders.armReturn(this, knots); thread.kick() }
         // The emulator test sends a moment as the family's apps will
         i.getStringExtra("cue")?.let { what -> Cues.fire(this, what); knots.clear(); knots += Store.load(this); thread.kick() }
         val id = i.getIntExtra("knot", -1)
@@ -162,7 +164,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         if (!::thread.isInitialized) return
         // Done or Later may have been pressed on a notification while Nodo was away
         if (tieField == null) { knots = Store.load(this); thread.knots = knots; open?.let { id -> knots.firstOrNull { it.id == id }?.let { showDetail(it) } ?: closeDetail() } }
-        Reminders.arm(this, knots)
+        Reminders.arm(this, knots, seen = true)
         permits()
         // The backup for home: opened on home's Wi-Fi, knots tied away from home come due
         Thread {
@@ -171,6 +173,22 @@ class MainActivity : Activity(), ThreadView.Listener {
             }
         }.start()
         root.post { if (thread.lowerHalfFree() && open == null) showNext() }
+    }
+
+    override fun onStart() { super.onStart(); Store.watcher = { outside() } }
+    override fun onStop() { Store.watcher = null; super.onStop() }
+
+    /** The thread changed outside Nodo (Done in the shade, a knot coming back): take it up where it stands. */
+    private fun outside() {
+        if (!::thread.isInitialized) return
+        if (thread.held()) { root.postDelayed({ if (Store.watcher != null) outside() }, 400); return }
+        val fresh = Store.load(this)
+        // A knot still being named isn't stored yet: it stays on the thread
+        tieKnot?.let { k -> if (fresh.any { it.id == k.id }) k.id = Store.newId(fresh); fresh += k }
+        knots = fresh; thread.renew(knots)
+        if (tieField != null) return
+        open?.let { id -> val k = knots.firstOrNull { it.id == id }; if (k != null && (k.done == null || panelTransient)) refreshDetail(k)
+            else { closeDetail(); if (!panelTransient && next() == null) { open = null; panel.visibility = View.GONE } } }
     }
 
     override fun onConfigurationChanged(c: Configuration) {
@@ -346,7 +364,10 @@ class MainActivity : Activity(), ThreadView.Listener {
         }
         body.addView(what, LinearLayout.LayoutParams(-1, -2))
         body.addView(View(this).apply { setBackgroundColor(withAlpha(Kit.Fixed.CHAMPAGNE, 0.18f)) }, LinearLayout.LayoutParams(-1, px(1)))
-        body.addView(text(Words.whenLine(k, now), 13.5f, if (k.late(now)) 0xFFFF6A6F.toInt() else Kit.Fixed.CHAMPAGNE, 400).apply { setPadding(0, px(8), 0, 0) })
+        // An overdue knot that will come back says when, beside how late it is
+        fun due() = System.currentTimeMillis().let { n -> Words.whenLine(k, n) + Tenuta.tail(Tenuta.next(k, knots, Tenuta.holds(this), n)) }
+        val whenText = text(due(), 13.5f, if (k.late(now)) 0xFFFF6A6F.toInt() else Kit.Fixed.CHAMPAGNE, 400).apply { setPadding(0, px(8), 0, 0) }
+        body.addView(whenText)
 
         body.addView(label("Later"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -359,12 +380,26 @@ class MainActivity : Activity(), ThreadView.Listener {
         }
         body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) })
 
-        body.addView(label("Weight"))
+        // Tenuta: what the weight means, in one quiet line. On the cover turned it sits beside the
+        // heading instead of under the choice, so Done is no further down than it was
+        val grip = text(Tenuta.words(k.weight), 12.5f, 0xFFA9A496.toInt(), 400)
+        val beside = thread.shape == ThreadView.Shape.COVER_L
+        if (beside) body.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
+            addView(label("Weight"))
+            addView(grip.apply { gravity = Gravity.END; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(px(12), 0, 0, px(6)) }, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2))
+        else body.addView(label("Weight"))
         body.addView(Segmented(this, listOf("Light", "Firm", "Tight"), k.weight - 1) { i ->
             k.weight = i + 1
             for (j in 0..i) body.postDelayed({ feel.tick(0.5f + j * 0.25f) }, j * 60L)
+            grip.text = Tenuta.words(k.weight)
+            // Weighed while already late: it holds from now, not from when it first spoke
+            if (k.late(System.currentTimeMillis())) Tenuta.said(this, listOf(k))
             Store.save(this, knots); thread.kick()
+            whenText.text = due()
         })
+        if (!beside) body.addView(grip.apply { setPadding(0, px(6), 0, 0) })
         body.addView(label("Repeat"))
         repeatChooser(body, k)
 
@@ -502,6 +537,8 @@ class MainActivity : Activity(), ThreadView.Listener {
                 "Drag a knot" to "Along the thread to move it; across the crease to mark it done. The thread follows the finger while its neighbours slide to make room.",
                 "Stretch the thread" to "Spread today out or squeeze next week in. It eases back on its own.",
                 "Tap a knot" to "Later, weight, repeat, done or untie. The detail comes forward only then.",
+                "Weight" to "How firmly a knot holds you. Light speaks once. Firm comes back once, 15 minutes later, if you ignore it. Tight comes back after 15 minutes, then 30, then every hour, until you tie it off or move it; from 22:00 to 07:00 it waits for morning, unless it was tied for that night. Late Tight knots come back together. Each return draws the knot closer to the crease and the thread beside it taut.",
+                "While the phone was off" to "Knots that came due then arrive together, once, when it's back on.",
                 "Repeats" to "Type them in the words (\"every month\", \"on the 1st of every month\", \"every Tue and Thu\", \"every other week\") or choose one in a knot's detail. A monthly knot keeps its day; in a shorter month it falls on the last day.",
                 "Moving fast" to "The day marks and times drop first, then the words, leaving knots sized by weight.",
             )))

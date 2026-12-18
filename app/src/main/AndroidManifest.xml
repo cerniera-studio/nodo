@@ -62,6 +62,8 @@
         </activity>
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <!-- Tenuta: an ignored Firm or Tight knot coming back -->
+        <receiver android:name=".ReturnReceiver" android:exported="false" />
 
         <!-- Fluido: moments that untie knots (Wi-Fi reaching home; Fold Taskbar saying an app opened) -->
         <receiver android:name=".CueReceiver" android:exported="true">
