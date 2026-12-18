@@ -197,6 +197,8 @@ for s in cover:320:823x1920 cover-turned:320:1920x823 main:280:1503x1568 main-tu
 done
 adb shell cmd alarm set-timezone UTC
 adb shell wm size reset; adb shell wm density reset
+# The launcher has been through every shape: start it afresh, or it may hang at the pin dialog
+adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 2; adb shell input keyevent HOME; sleep 10; tap_text "Wait"; sleep 2
 
 # Following Fold Widgets' look: install its latest release beside Nodo, and see Nodo's settings read it
 FW_URL=https://github.com/cerniera-studio/fold-widgets/releases/latest/download/FoldWidgets.apk

@@ -92,30 +92,46 @@ object Reminders {
     private fun clear(c: Context, knots: List<Knot>, now: Long) = runCatching {
         val nm = c.getSystemService(NotificationManager::class.java) ?: return@runCatching
         val late = knots.filter { it.done == null && it.cue == null && it.due <= now + 2000 }.map { it.id }.toSet()
-        nm.activeNotifications.filter { it.id != SUMMARY && it.id < SUMMARY && it.id !in late }.forEach { dismiss(c, it.id) }
+        nm.activeNotifications.filter { it.id < SUMMARY && it.id !in late }.map { it.id }.toSet()
+            .takeIf { it.isNotEmpty() }?.let { gone -> gone.forEach { nm.cancel(it) }; regroup(c, gone) }
     }
 
-    /** Takes down one knot's notification, and the group's summary once nothing is left under it. */
+    /** Takes down one knot's notification, and its name from the summary it came under. */
     fun dismiss(c: Context, id: Int) {
+        c.getSystemService(NotificationManager::class.java)?.cancel(id)
+        regroup(c, setOf(id))
+    }
+
+    /** The summary says only what is still under it, without another buzz; with nothing under it, it goes. */
+    private fun regroup(c: Context, gone: Set<Int>) {
         val nm = c.getSystemService(NotificationManager::class.java) ?: return
-        nm.cancel(id)
-        runCatching { if (nm.activeNotifications.none { it.id != SUMMARY && it.id != id && it.notification.group == GROUP }) nm.cancel(SUMMARY) }
+        runCatching {
+            val all = nm.activeNotifications
+            if (all.none { it.id == SUMMARY }) return
+            val left = all.filter { it.id != SUMMARY && it.id !in gone && it.notification.group == GROUP }
+                .map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() }
+            if (left.isEmpty()) nm.cancel(SUMMARY) else summary(c, if (left.size == 1) left[0] else "${left.size} knots still tied", left, quiet = true)
+        }
     }
 
     /** Knots coming back: one speaks for itself; several arrive together under one summary. */
     fun speak(c: Context, ks: List<Knot>, title: String, line: (Knot) -> String) {
-        if (ks.size == 1) { notify(c, ks[0], line(ks[0])); return }
+        if (ks.size == 1) { notify(c, ks[0], line(ks[0])); regroup(c, setOf(ks[0].id)); return }
         ks.forEach { notify(c, it, line(it), together = true) }
+        summary(c, title, ks.map { it.text }, quiet = false)
+    }
+
+    private fun summary(c: Context, title: String, names: List<String>, quiet: Boolean) {
         val nm = c.getSystemService(NotificationManager::class.java) ?: return
         val open = PendingIntent.getActivity(c, SUMMARY, Intent(c, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat).setColor(Kit.Fixed.CHAMPAGNE)
-            .setContentTitle(title).setContentText(ks.joinToString(", ") { it.text })
-            .setStyle(Notification.InboxStyle().setBigContentTitle(title).also { s -> ks.forEach { s.addLine(it.text) } })
+            .setContentTitle(title).setContentText(names.joinToString(", "))
+            .setStyle(Notification.InboxStyle().setBigContentTitle(title).also { s -> names.forEach { s.addLine(it) } })
             .setCategory(Notification.CATEGORY_REMINDER)
             .setGroup(GROUP).setGroupSummary(true).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
-            .setContentIntent(open).setAutoCancel(true)
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(quiet)
             .build()
         runCatching { nm.notify(SUMMARY, n) }.onFailure { android.util.Log.w("Nodo", "notify failed", it) }
     }
@@ -128,7 +144,7 @@ object Reminders {
         if (ks.isEmpty()) return
         android.util.Log.i("Nodo", "${ks.size} knot(s) came due unsaid")
         speak(c, ks, Tenuta.missedTitle(ks.size, off)) { k ->
-            "Came due " + (if (Words.dayStart(k.due) == Words.dayStart(now)) "" else Words.dayName(k.due) + " ") + Words.hm(k.due) + if (off) ", while the phone was off" else ""
+            "Came due " + (if (Words.dayStart(k.due) == Words.dayStart(now)) "" else Words.dayName(k.due) + " ") + Words.hm(k.due) + if (off) " · phone was off" else ""
         }
         Tenuta.said(c, ks, now)
     }

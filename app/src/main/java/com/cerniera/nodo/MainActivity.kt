@@ -380,10 +380,10 @@ class MainActivity : Activity(), ThreadView.Listener {
         }
         body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) })
 
-        // Tenuta: what the weight means, in one quiet line. On the cover turned it sits beside the
+        // Tenuta: what the weight means, in one quiet line. Turned, on either screen, it sits beside the
         // heading instead of under the choice, so Done is no further down than it was
         val grip = text(Tenuta.words(k.weight), 12.5f, 0xFFA9A496.toInt(), 400)
-        val beside = thread.shape == ThreadView.Shape.COVER_L
+        val beside = thread.shape == ThreadView.Shape.COVER_L || thread.shape == ThreadView.Shape.MAIN_L
         if (beside) body.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM
             addView(label("Weight"))

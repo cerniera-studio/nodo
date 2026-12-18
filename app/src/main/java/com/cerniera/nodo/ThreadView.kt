@@ -407,7 +407,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             val a0 = labelA * (if (done) 0.5f else 1f)
             val tsz = if (big) 17f else if (shape == Shape.COVER_P || shape == Shape.COVER_L) 13.5f else 15.5f
             paint.typeface = if (big) sans4 else sans3; paint.textSize = tsz
-            val maxW = if (g.right) w - g.cross - 46f - ins.right else if (g.tiers == 4) 178f else min(190f, g.gap * 2 - 16f)
+            val maxW = if (g.right) w - g.cross - 46f - ins.right else if (g.tiers == 4) 178f else if (isLate) 132f else min(190f, g.gap * 2 - 16f)
             val lines = wrap(k.text, maxW, if (big) 3 else 2)
             val sub = Words.whenLine(k, n) + if (isLate) Tenuta.tail(Tenuta.next(k, knots, Tenuta.holds(context), n)) else ""
             val subCol = when { isLate -> rossoHi; done -> faint; else -> champ }
@@ -422,7 +422,8 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
                 var wide = max(lines.maxOf { paint.measureText(it) }, 70f)
                 if (isLate) { paint.typeface = sans4; paint.textSize = 11.5f; wide = max(wide, paint.measureText(sub)) }
                 val half = wide / 2
-                val x = p.x.coerceIn(half + 14f + ins.left, w - half - 14f - ins.right)
+                // A late knot sits against the crease: its words start clear of the line rather than across it
+                val x = (if (isLate) max(p.x, g.now + 16f + half) else p.x).coerceIn(half + 14f + ins.left, w - half - 14f - ins.right)
                 val block = lines.size * lh + 15f
                 val top = if (above) p.y - 22f - far - block + tsz else p.y + 30f + far + tsz * 0.8f
                 lines.forEachIndexed { j, l -> text(c, l, x, top + j * lh, tsz, if (done) muted else ivory, sans3, Paint.Align.CENTER, a0) }
