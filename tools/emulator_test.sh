@@ -263,3 +263,7 @@ echo "No crash"
 # Pop-up windows, resizing and continuity (19 Nov 2026). It reboots the emulator to turn pop-up
 # windows on, so it runs last, with its own log and crash check.
 bash tools/windows.sh || exit 1
+
+# Alla lettera (22 Dec 2026): times as they're written, typed a letter at a time with the keyboard
+# up, in every shape. After the restart, when the emulator's keyboard is at its steadiest.
+bash tools/lettera.sh || exit 1

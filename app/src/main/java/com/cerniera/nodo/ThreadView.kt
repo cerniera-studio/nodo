@@ -42,6 +42,10 @@ import kotlin.math.tanh
  * Tenuta: each time an ignored knot comes back it is drawn closer to the crease and cinched a little
  * harder; the thread either side of it goes taut, and its neighbour is drawn in with it.
  *
+ * Alla lettera: while a knot's words are typed the thread gathers into the room above the line, the
+ * other words drop, and the knot slides to the moment as it is read, its time said beside it. A
+ * moment past the loose end draws the thread in until it is on the glass.
+ *
  * Drawn in dp: the canvas is scaled by the density, and touches are divided by it.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
@@ -63,6 +67,8 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
     private class G(
         val o: O, val cross: Float, val now: Float, val end: Float, val gap: Float, val tiers: Int,
         val right: Boolean, val crease: Char, val headX: Float, val headY: Float, val marksAt: Float,
+        /** How near now a knot may come, and half the now line's length. */
+        val near: Float = gap * 0.42f, val tick: Float = 46f,
     ) { val start = -30f; var s = 1f }
 
     private class V(var a: Float, var va: Float = 0f, var p: Float = 0f, var vp: Float = 0f, var t: Float = a, var coil: Boolean = false)
@@ -79,6 +85,32 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         kick()
     }
     private val pulls = HashMap<Int, Float>()
+
+    // ---- Alla lettera: a knot while its words are typed -----------------------------------
+
+    /** The knot whose words are being typed, or null. */
+    var worded: Int? = null
+        set(v) { if (field == v) return; field = v; lastTouch = SystemClock.uptimeMillis(); kick() }
+    /** What those words say so far: the same knot at the moment they give. Null while they give none. */
+    var reading: Knot? = null
+        set(v) { field = v; kick() }
+    /** The foot of the room left above the line being typed, in px within this view. */
+    var room = 0
+        set(v) { if (field == v) return; field = v; kick() }
+    /** How much of the turned cover's width the line takes, beside the thread. */
+    val LINE_SHARE = 0.36f
+    private var hush = 0f; private var roomA = 0f
+    private fun seen(k: Knot) = reading?.takeIf { it.id == k.id } ?: k
+    /** The time said beside the knot being worded. */
+    val said: String? get() = worded?.let { id -> knots.firstOrNull { it.id == id } }?.let { Words.whenLine(seen(it), now()) }
+    /** The thread drawn in just enough to show the moment being read: 1 up to a week off, less beyond it. */
+    private fun reach(): Float {
+        val k = worded?.let { id -> knots.firstOrNull { it.id == id } }?.let { seen(it) } ?: return 1f
+        val hrs = (k.due - now()) / HOUR.toFloat()
+        if (k.cue != null || hrs <= 1f) return 1f
+        return ((g.end - 22f - g.now) / (g.s * ln(1f + hrs))).coerceIn(0.4f, 1f)
+    }
+
     /** A finger has a knot or the loose end in hand. */
     fun held() = drag != null || downKnot != null || pulling
     private fun pull(k: Knot, n: Long) = Tenuta.pull(k, Tenuta.holds(context), n)
@@ -145,15 +177,39 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         // has its crease across the middle (as Sveglia reads it).
         val big = minOf(w, h) >= 600f
         shape = if (!big) (if (h > w) Shape.COVER_P else Shape.COVER_L) else (if (w > h) Shape.MAIN_L else Shape.MAIN_P)
-        g = when (shape) {
+        lay()
+        kick()
+    }
+
+    private fun lay() {
+        val full = when (shape) {
             Shape.COVER_P -> G(O.V, ins.left + w * 0.2f, max(h * 0.2f, ins.top + 150f), h - ins.bottom - 50f, 66f, 1, true, ' ', ins.left + 22f, ins.top + 44f, 0f)
             Shape.COVER_L -> G(O.H, ins.top + (h - ins.top - ins.bottom) * 0.5f, ins.left + (w - ins.left - ins.right) * 0.22f, w - ins.right - 40f, 100f, 2, false, ' ', ins.left + 24f, ins.top + 40f, 118f)
             Shape.MAIN_P -> G(O.H, h * 0.47f, w / 2f, w - ins.right - 34f, 58f, 4, false, 'v', ins.left + 28f, ins.top + 52f, 236f)
             Shape.MAIN_L -> G(O.H, ins.top + (h / 2f - ins.top) * 0.56f, ins.left + w * 0.3f, w - ins.right - 34f, 104f, 2, false, 'h', ins.left + 28f, ins.top + 44f, 96f)
         }
+        // Hushed: gathered into the room above the line being typed
+        g = if (hush == 0f) full else {
+            fun to(a: Float, b: Float) = a + (b - a) * hush
+            if (full.o == O.V) {
+                val now = min(full.now, max(ins.top + 104f, roomA * 0.38f))
+                G(O.V, full.cross, to(full.now, now), to(full.end, min(full.end, max(roomA - 28f, now + 80f))), to(full.gap, 34f), full.tiers,
+                    full.right, full.crease, full.headX, full.headY, full.marksAt, full.near, full.tick)
+            } else G(O.H, to(full.cross, hushedCross(full.cross, roomA)), if (shape == Shape.COVER_L) to(full.now, ins.left + (w - ins.left - ins.right) * LINE_SHARE + 58f) else full.now, full.end, to(full.gap, 40f), full.tiers,
+                full.right, full.crease, full.headX, full.headY, to(full.marksAt, 32f), full.near, to(full.tick, 26f))
+        }
         g.s = (g.end - 34f - g.now) / ln(1f + 168f)
-        kick()
     }
+
+    /** Where a level thread runs with [foot] dp left above the keyboard: room over it for the time, under it for the days. */
+    private fun hushedCross(full: Float, foot: Float) = min(full, max(ins.top + 62f, foot - 38f))
+
+    /**
+     * The cover turned leaves too little height above a keyboard for a line under the thread. There
+     * the line lies beside it, at the thread's own height, and the thread runs out of it: its middle,
+     * in px within this view, with [foot] px left above the keyboard.
+     */
+    fun lineMiddle(foot: Int) = hushedCross(ins.top + (h - ins.top - ins.bottom) * 0.5f, foot / d) * d
 
     /** The lower half of the main screen turned belongs to the selected knot's detail. */
     fun lowerHalfFree() = shape == Shape.MAIN_L
@@ -169,7 +225,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
 
     private fun axisFor(k: Knot, n: Long): Float = when {
         k.done != null -> g.now + off(k.done!! - n)
-        k.late(n) -> g.now + g.gap * 0.42f * (1f - 0.45f * pull(k, n))
+        k.late(n) -> g.now + g.near * (1f - 0.45f * pull(k, n))
         // Waiting for a moment: just ahead of now, where it will be untied
         k.cue != null -> g.now + g.gap * 1.1f
         else -> g.now + off(k.due - n)
@@ -181,17 +237,21 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
     private fun solve() {
         val n = now()
         val fut = ArrayList<Pair<Knot, Float>>(); val past = ArrayList<Pair<Knot, Float>>()
-        for (k in knots) {
+        for (k0 in knots) {
+            val k = seen(k0)
             val dk = drag?.takeIf { it.k === k }
             val t = dk?.a ?: axisFor(k, n)
             if (t >= g.now && dk?.across != true) fut += k to t else past += k to t
         }
         val gap = g.gap * min(1f, 0.55f + 0.45f * z)
-        val floor = g.gap * 0.42f
+        val floor = g.near
+        // The knot being worded stands at its own moment, as one under the finger does
+        fun held(k: Knot) = drag?.k === k || (drag == null && k.id == worded && k.done == null && k.cue == null && !k.late(n))
         class Slot(val k: Knot, var o: Float) { val pull = pull(k, n) }
         fun relax(arr: List<Pair<Knot, Float>>, dir: Float): List<Slot> {
-            val q = arr.map { Slot(it.first, dir * (it.second - g.now)) }.sortedBy { it.o }
-            val pin = q.indexOfFirst { drag?.k === it.k }
+            val q = arr.map { Slot(it.first, dir * (it.second - g.now)) }.sortedWith(compareBy({ !it.k.late(n) }, { it.o })) // the overdue stay nearest now
+            val pin = q.indexOfFirst { held(it.k) }
+            if (pin >= 0 && drag == null) q[pin].o = max(q[pin].o, floor)
             for (i in q.indices) { if (i == pin) continue; q[i].o = max(q[i].o, if (i > 0) q[i - 1].o + gap * (1f - 0.12f * q[i - 1].pull) else floor * (1f - 0.45f * q[i].pull)) }
             if (pin >= 0) for (i in pin - 1 downTo 0) q[i].o = max(min(q[i].o, q[i + 1].o - gap), min(floor, q[i + 1].o - 6f))
             q.forEach { it.o = g.now + dir * it.o }
@@ -201,7 +261,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         for (sl in relax(fut, 1f)) {
             val k = sl.k; val t = sl.o
             val vv = v(k); vv.coil = false; vv.t = t
-            if (t > g.end - 14f && drag?.k !== k) { vv.t = g.end - 14f + min(coiled * 3f, 12f); vv.coil = true; coiled++ }
+            if (t > g.end - 14f && !held(k)) { vv.t = g.end - 14f + min(coiled * 3f, 12f); vv.coil = true; coiled++ }
         }
         for (sl in relax(past, -1f)) { val vv = v(sl.k); vv.t = sl.o; vv.coil = false }
         coilCount = coiled
@@ -210,6 +270,15 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
     private fun step(dtMs: Float): Boolean {
         val f = min(dtMs / 16.7f, 3f)
         var moving = false
+        // The hush falls as the words begin and lifts when they are done
+        val quiet = if (worded != null) 1f else 0f
+        val foot = (if (room > 0) room / d else h - ins.bottom - 74f)
+        if (hush == 0f) roomA = foot
+        if (hush != quiet || (hush > 0f && worded != null && roomA != foot)) {
+            hush += (quiet - hush) * (1f - Math.pow(0.84, f.toDouble()).toFloat()); if (abs(quiet - hush) < 0.004f) hush = quiet
+            if (worded != null) { roomA += (foot - roomA) * (1f - Math.pow(0.8, f.toDouble()).toFloat()); if (abs(foot - roomA) < 0.3f) roomA = foot }
+            lay(); moving = true
+        }
         solve()
         for (k in knots) {
             val vv = v(k)
@@ -219,11 +288,12 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             if (abs(vv.t - vv.a) > 0.3f || abs(vv.va) > 0.05f || abs(vv.p - want) > 0.3f || abs(vv.vp) > 0.05f) moving = true
         }
         // The stretch eases back once the hand has left, after Giulietta's 3.2 s
-        if (!stretching && z != 1f && SystemClock.uptimeMillis() - lastTouch > Kit.RECEDE_MS) zTarget = 1f
+        if (!stretching && worded != null) zTarget = reach()
+        else if (!stretching && z != 1f && SystemClock.uptimeMillis() - lastTouch > Kit.RECEDE_MS) zTarget = 1f
         if (!stretching) {
             zV += ((zTarget - z) * 0.08f - zV * 0.4f) * f; z += zV * f
             if (abs(z - zTarget) > 0.002f || abs(zV) > 0.001f) moving = true else z = zTarget
-            if (z != 1f) moving = true
+            if (z != 1f && worded == null) moving = true
         }
         velo *= Math.pow(0.86, f.toDouble()).toFloat()
         if (velo > 0.02f) moving = true
@@ -270,9 +340,12 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         c.save(); c.scale(d, d)
         c.drawColor(ground)
         val n = now()
+        val knots = this.knots.map { seen(it) }
         val conc = smooth(0.25f, 1.3f, velo)
         val secA = (1f - smooth(0.08f, 0.6f, velo) - (if (drag != null) 0.6f else 0f)).coerceIn(0f, 1f)
-        val labelA = 1f - conc
+        // On the cover turned the line lies where the heading is
+        val headA = if (shape == Shape.COVER_L) secA * (1f - hush) else secA
+        val labelA = (1f - conc) * (1f - hush)
 
         // The crease
         if (g.crease == 'v') {
@@ -286,18 +359,32 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         // Heading: the name, today, and what's waiting
         val late = knots.count { it.late(n) }
         val today = knots.count { it.done == null && it.cue == null && it.due >= n && Words.dayStart(it.due) == Words.dayStart(n) }
-        text(c, "Nodo", g.headX, g.headY, if (shape == Shape.COVER_L) 26f else 30f, ivory, display, alpha = secA)
-        text(c, Words.dateLine(n) + " · " + Words.hm(n), g.headX, g.headY + 20f, 12.5f, muted, alpha = secA)
+        text(c, "Nodo", g.headX, g.headY, if (shape == Shape.COVER_L) 26f else 30f, ivory, display, alpha = headA)
+        text(c, Words.dateLine(n) + " · " + Words.hm(n), g.headX, g.headY + 20f, 12.5f, muted, alpha = headA)
         var sx = g.headX
-        fun piece(s: String, col: Int) { text(c, s, sx, g.headY + 39f, 12.5f, col, sans4, alpha = secA); sx += paint.measureText(s) + 12f }
+        fun piece(s: String, col: Int) { text(c, s, sx, g.headY + 39f, 12.5f, col, sans4, alpha = headA); sx += paint.measureText(s) + 12f }
         if (late > 0) piece("$late overdue", rossoHi)
         piece(if (today == 0 && late == 0) "Nothing more today" else "$today more today", champ)
+
+        // The time being read, said beside the knot being worded (drawn last; its place is needed first)
+        val word = knots.firstOrNull { it.id == worded }?.takeIf { hush > 0.02f && drag == null }
+        val plate = word?.let { k ->
+            val p = v(k).let { pt(it.a, it.p) }
+            paint.typeface = sans5; paint.textSize = 13.5f
+            val bw = paint.measureText(Words.whenLine(k, n)) + 26f
+            val bx = (if (g.o == O.H) p.x - bw / 2 else p.x + 28f).coerceIn(ins.left + 8f, max(ins.left + 8f, w - ins.right - 8f - bw))
+            val by = if (g.o == O.H) p.y - 60f else p.y - 15f
+            RectF(bx, by, bx + bw, by + 30f)
+        }
 
         // Now
         val np = pt(g.now, 0f)
         when {
             g.crease == 'v' -> text(c, "NOW", np.x, g.cross - 150f, 10.5f, champ, sans4, Paint.Align.CENTER, 0.85f * secA)
-            g.o == O.H -> { paint.color = withAlpha(champ, 0.5f); c.drawRect(np.x - 0.5f, np.y - 46f, np.x + 0.5f, np.y + 46f, paint); text(c, "NOW", np.x, np.y - 54f, 10.5f, champ, sans4, Paint.Align.CENTER, 0.85f * secA) }
+            g.o == O.H -> { paint.color = withAlpha(champ, 0.5f); c.drawRect(np.x - 0.5f, np.y - g.tick, np.x + 0.5f, np.y + g.tick, paint)
+                // The word steps aside when the time being read stands where it is
+                val clear = if (plate == null) 1f else smooth(0f, 26f, max(plate.left - np.x - 16f, np.x - 16f - plate.right))
+                text(c, "NOW", np.x, np.y - g.tick - 8f, 10.5f, champ, sans4, Paint.Align.CENTER, 0.85f * secA * (1f - hush * (1f - clear))) }
             else -> { paint.color = withAlpha(champ, 0.5f); c.drawRect(np.x - 30f, np.y - 0.5f, np.x + 30f, np.y + 0.5f, paint); text(c, "NOW", np.x - 36f, np.y + 4f, 10.5f, champ, sans4, Paint.Align.RIGHT, 0.85f * secA) }
         }
 
@@ -360,8 +447,8 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         }
         if (!Store.seenHint(context) || knots.none { it.done == null }) {
             val msg = if (knots.isEmpty()) "Pull the loose end to tie your first knot" else "Pull the loose end to tie a knot"
-            if (g.o == O.H) text(c, msg, w - ins.right - 24f, min(e.y + (if (g.tiers == 4) 262f else 150f), (if (g.crease == 'h') h / 2 else h - ins.bottom) - 34f), 12f, faint, align = Paint.Align.RIGHT, alpha = secA)
-            else text(c, msg, e.x + 18f, e.y - 26f, 12f, faint, alpha = secA)
+            if (g.o == O.H) text(c, msg, w - ins.right - 24f, min(e.y + (if (g.tiers == 4) 262f else 150f), (if (g.crease == 'h') h / 2 else h - ins.bottom) - 34f), 12f, faint, align = Paint.Align.RIGHT, alpha = secA * (1f - hush))
+            else text(c, msg, e.x + 18f, e.y - 26f, 12f, faint, alpha = secA * (1f - hush))
         }
 
         // Knots, then their words
@@ -373,11 +460,14 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
             val vv = v(k); val p = pt(a, pp)
             val isLate = k.late(n); val held = drag?.k === k
             val done = k.done != null || (held && drag!!.across); val isNext = k === nextK
+            // What's done steps back altogether while words are typed: only what's to come matters then
+            val here = if (done && drag == null) 1f - hush else 1f
+            if (here < 0.02f) continue
             val grip = if (done || held) 0f else pull(k, n)
-            val r = (4.2f + k.weight * 1.6f) * (1f + (k.weight - 1) * 0.45f * conc) * (if (vv.coil) 0.6f else 1f) * (if (held) 1.25f else 1f)
-            val body = when { done -> faint; isLate -> rosso; isNext -> champ; else -> ivory }
+            val r = (4.2f + k.weight * 1.6f) * (1f + (k.weight - 1) * 0.45f * conc) * (if (vv.coil) 0.6f else 1f) * (if (held) 1.25f else 1f) * (if (k.id == worded) 1f + 0.25f * hush else 1f)
+            val body = when { done -> withAlpha(faint, here); isLate -> rosso; isNext && worded == null || k.id == worded && reading != null -> champ; else -> ivory }
             c.save(); c.translate(p.x, p.y); if (g.o == O.V) c.rotate(90f)
-            if ((isLate || isNext || k.id == selected) && !done) {
+            if ((isLate || (isNext && worded == null) || k.id == selected || k.id == worded) && !done) {
                 val gr = r * (4.2f + 0.8f * grip)
                 paint.shader = RadialGradient(0f, 0f, gr, withAlpha(if (isLate) rosso else champ, if (isLate) 0.42f + 0.16f * grip else 0.28f), 0, Shader.TileMode.CLAMP)
                 c.drawCircle(0f, 0f, gr, paint); paint.shader = null
@@ -392,7 +482,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
                 path.cubicTo(cx - r * 0.9f, r, cx - r * 1.1f, r * 0.25f, cx - r * 2.1f, 0f); path.close()
                 paint.color = body; c.drawPath(path, paint)
                 path.reset(); path.moveTo(cx - r * 0.55f, r * 0.72f); path.quadTo(cx, -r * 0.1f, cx + r * 0.55f, -r * 0.72f)
-                stroke.strokeWidth = 1.2f; stroke.color = withAlpha(ground, 0.55f); c.drawPath(path, stroke)
+                stroke.strokeWidth = 1.2f; stroke.color = withAlpha(ground, 0.55f * here); c.drawPath(path, stroke)
             }
             if (k.weight == 3) { bump(-r * 0.95f); bump(r * 0.95f) } else bump(0f)
             if (k.repeat != Knot.NONE && !done) {
@@ -434,6 +524,17 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
                     if (above) c.drawRect(p.x - 0.5f, p.y - 12f - len, p.x + 0.5f, p.y - 12f, paint) else c.drawRect(p.x - 0.5f, p.y + 12f, p.x + 0.5f, p.y + 12f + len, paint)
                 }
             }
+        }
+
+        // The time being read: solid once the words give one, only an outline while the knot is still
+        // where the hand left it, and rosso if they name a moment already gone
+        if (word != null && plate != null) {
+            val gone = word.late(n); val read = reading != null
+            paint.shader = null
+            paint.color = withAlpha(if (gone) rosso else if (read) champ else 0xFF1C2522.toInt(), hush)
+            c.drawRoundRect(plate, 15f, 15f, paint)
+            if (!read && !gone) { stroke.pathEffect = null; stroke.strokeWidth = 1f; stroke.color = withAlpha(champ, 0.35f * hush); c.drawRoundRect(plate, 15f, 15f, stroke) }
+            text(c, Words.whenLine(word, n), plate.centerX(), plate.top + 20f, 13.5f, if (gone) ivory else if (read) ground else muted, sans5, Paint.Align.CENTER, hush)
         }
 
         // While dragging: where the knot will land
@@ -502,7 +603,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
                     }
                     Down.KNOT -> {
                         val k = downKnot ?: return true
-                        if (drag == null && hypot(x - downX, y - downY) > 8f) { drag = Drag(k, a, due = k.due); moved = true }
+                        if (drag == null && hypot(x - downX, y - downY) > 8f) { reading = null; drag = Drag(k, a, due = k.due); moved = true }
                         drag?.let { dr ->
                             val was = dr.across; val wasDay = Words.dayStart(dr.due)
                             dr.a = a; dr.p = p.coerceIn(-46f, 46f) * 0.6f
@@ -571,6 +672,7 @@ class ThreadView(ctx: Context, private val feel: Feel, private val listener: Lis
         knots.filter { it.done == null && !it.late(n) }.minByOrNull { it.due }?.let { k -> val p = at(k); m["next"] = RectF(p.x - 12 * d, p.y - 12 * d, p.x + 12 * d, p.y + 12 * d) }
         val e = pt(g.end, 0f); m["end"] = RectF((e.x - 6) * d, (e.y - 6) * d, (e.x + 14) * d, (e.y + 14) * d)
         m["now"] = pt(g.now, 0f).let { RectF((it.x - 4) * d, (it.y - 4) * d, (it.x + 4) * d, (it.y + 4) * d) }
+        knots.firstOrNull { it.id == worded }?.let { k -> val p = at(k); m["worded"] = RectF(p.x - 12 * d, p.y - 12 * d, p.x + 12 * d, p.y + 12 * d) }
         m["head"] = RectF(g.headX * d, (g.headY - 26) * d, (g.headX + 60) * d, (g.headY + 42) * d)
         return m
     }

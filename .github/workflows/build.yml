@@ -121,10 +121,12 @@ jobs:
             shot-*.png
             shapes.txt
             walk.txt
+            lettera.txt
             pin-dialog.xml
             windows.txt
             app-log.txt
             app-log-windows.txt
+            app-log-lettera.txt
 
       - name: Attach screenshots to the release
         if: always()
@@ -136,7 +138,9 @@ jobs:
             shot-*.png
             shapes.txt
             walk.txt
+            lettera.txt
             pin-dialog.xml
             windows.txt
             app-log.txt
             app-log-windows.txt
+            app-log-lettera.txt
