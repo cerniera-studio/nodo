@@ -121,6 +121,7 @@ jobs:
             shot-*.png
             shapes.txt
             walk.txt
+            lettera.txt
             pin-dialog.xml
             windows.txt
             app-log.txt
@@ -136,6 +137,7 @@ jobs:
             shot-*.png
             shapes.txt
             walk.txt
+            lettera.txt
             pin-dialog.xml
             windows.txt
             app-log.txt

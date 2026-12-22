@@ -195,6 +195,10 @@ for s in cover:320:823x1920 cover-turned:320:1920x823 main:280:1503x1568 main-tu
   done
   adb shell am start -n $PKG/.MainActivity --ei knot 1; sleep 3; shot tenuta-$name-detail
 done
+
+# Alla lettera (22 Dec 2026): times as they're written, typed a letter at a time with the keyboard
+# up, in every shape. Still midday here, so "tonight" and "half 3" are always ahead.
+bash tools/lettera.sh
 adb shell cmd alarm set-timezone UTC
 adb shell wm size reset; adb shell wm density reset
 # The launcher has been through every shape: start it afresh, or it may hang at the pin dialog
@@ -257,7 +261,7 @@ fi
 
 adb logcat -d > app-log.txt
 if crashed; then echo "::error::Nodo crashed"; grep -A20 "FATAL EXCEPTION" app-log.txt | head -40; exit 1; fi
-grep "::error::" walk.txt shapes.txt && exit 1
+grep "::error::" walk.txt shapes.txt lettera.txt && exit 1
 echo "No crash"
 
 # Pop-up windows, resizing and continuity (19 Nov 2026). It reboots the emulator to turn pop-up
