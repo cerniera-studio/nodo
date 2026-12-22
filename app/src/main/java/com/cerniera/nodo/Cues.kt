@@ -38,11 +38,24 @@ object Cues {
     private const val WIFI = "com.cerniera.nodo.WIFI"
     private fun prefs(c: Context) = Store.store(c)
 
+    private var known: List<Pair<String, String>> = emptyList()
+    private var knownAt = 0L
+
+    /** The installed apps by name, kept for a minute: the line is read at every letter, and asking takes a while. */
+    @Synchronized fun apps(c: Context): List<Pair<String, String>> {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (known.isEmpty() || now - knownAt > MIN) {
+            val pm = c.packageManager
+            known = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }
+            knownAt = now
+        }
+        return known
+    }
+
     /** An installed app whose name matches what was typed: exact first, then the start of a name. */
     fun findApp(c: Context, name: String): Pair<String, String>? = runCatching {
-        val pm = c.packageManager
-        val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }.distinctBy { it.first }
+        val apps = apps(c)
         val n = name.trim().lowercase()
         apps.firstOrNull { it.second.lowercase() == n }
             ?: apps.filter { it.second.lowercase().startsWith(n) }.minByOrNull { it.second.length }
