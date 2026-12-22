@@ -118,9 +118,13 @@ class MainActivity : Activity(), ThreadView.Listener {
         root.setOnApplyWindowInsetsListener { _, i ->
             val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             insets = intArrayOf(b.left, b.top, b.right, b.bottom)
+            // The keyboard: the line being typed docks above it, and the thread gathers above the line
+            val k = i.getInsets(WindowInsets.Type.ime()).bottom
+            if (k != keys) { keys = k; root.post { redock() } }
             (permit.layoutParams as FrameLayout.LayoutParams).bottomMargin = b.bottom + px(14)
             i
         }
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) root.post { redock() } }
         setContentView(root)
         thread.knots = knots
         record()
@@ -136,8 +140,8 @@ class MainActivity : Activity(), ThreadView.Listener {
     private fun handle(i: Intent?) {
         i ?: return
         i.getStringExtra("add")?.let { s ->
-            val q = cued(s); val p = Words.parse(q.first, System.currentTimeMillis())
-            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = if (p.due == null) q.second else null).also { repeatFrom(it, p); it.weight = i.getIntExtra("weight", 1) }; changed()
+            val p = read(s)
+            knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = p.cue).also { repeatFrom(it, p.repeat); it.weight = i.getIntExtra("weight", 1) }; changed()
         }
         // Test only (Tenuta): late knots as if they last spoke this many minutes earlier, after so many returns
         if (i.hasExtra("age")) { Tenuta.age(this, i.getIntExtra("age", 0), if (i.hasExtra("returns")) i.getIntExtra("returns", 0) else null); Reminders.armReturn(this, knots); thread.kick() }
@@ -153,6 +157,12 @@ class MainActivity : Activity(), ThreadView.Listener {
                 // Test only: ask the launcher to place the widget, as "Add to home screen" does
                 i.getStringExtra("open") == "pin" -> getSystemService(android.appwidget.AppWidgetManager::class.java)
                     ?.requestPinAppWidget(android.content.ComponentName(this, NodoWidget::class.java), null, null)
+                // Test only (Alla lettera): words typed a letter at a time, into a new knot or the next one's detail
+                i.getStringExtra("type") != null -> {
+                    if (i.getStringExtra("open") == "next") { next()?.let { tapped(it) }; whatField?.let { f -> f.requestFocus(); f.setSelection(f.text.length); showKeys(f) } }
+                    else Knot(Store.newId(knots), "", snap(System.currentTimeMillis() + 5 * HOUR, System.currentTimeMillis()), pending = true).let { knots += it; thread.kick(); tie(it) }
+                    i.getStringExtra("type")!!.forEachIndexed { n, ch -> root.postDelayed({ (tieField ?: whatField)?.append(ch.toString()) }, 900L + n * 70L) }
+                }
                 i.getStringExtra("open") == "next" -> knots.filter { it.done == null }.minByOrNull { it.due }?.let { tapped(it) }
             }
         }
@@ -172,7 +182,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                 if (tieField == null) { knots = Store.load(this); thread.knots = knots; thread.invalidate() }
             }
         }.start()
-        root.post { if (thread.lowerHalfFree() && open == null) showNext() }
+        root.post { if (thread.lowerHalfFree() && open == null && tieField == null) showNext() }
     }
 
     override fun onStart() { super.onStart(); Store.watcher = { outside() } }
@@ -195,11 +205,18 @@ class MainActivity : Activity(), ThreadView.Listener {
         super.onConfigurationChanged(c)
         // After a crash Nodo opens on the report alone (Crash.show): nothing else exists yet
         if (!::thread.isInitialized) return
-        // Folding or turning: the thread lays itself out again, and the detail follows it
+        // Folding or turning: the thread lays itself out again, and the detail follows it. Half way
+        // through a word, the keyboard comes back with the line
+        if (keys > 0) root.postDelayed({ (tieField ?: whatField?.takeIf { it.hasFocus() })?.let { if (keys == 0) showKeys(it) } }, 450)
         root.post {
             when {
                 // Tying a knot: the field follows its knot to the thread's new place, text and all
-                tieField != null -> { val f = tieField; val k = tieKnot; if (f != null && k != null) f.layoutParams = tiePlace(k) }
+                tieField != null -> redock()
+                // Half way through a word in the same shape: leave the line as it is, only see that it sits right
+                whatField?.hasFocus() == true && panel.visibility == View.VISIBLE && thread.shape == laidFor -> {
+                    if (stowed == null) knots.firstOrNull { it.id == open }?.let { place(it) }
+                    redock()
+                }
                 thread.lowerHalfFree() -> (open?.let { id -> knots.firstOrNull { it.id == id } } ?: next())?.let { showDetail(it) }
                 open != null && panelTransient -> knots.firstOrNull { it.id == open }?.let { showDetail(it) } ?: closeDetail()
                 else -> closeDetail()
@@ -227,33 +244,144 @@ class MainActivity : Activity(), ThreadView.Listener {
 
     override fun tie(k: Knot) {
         tieKnot = k
+        Thread { Cues.apps(applicationContext) }.start()
         val f = EditText(this).apply {
-            hint = "Friday 9 call the bank"
-            textSize = 15f
-            setTextColor(Kit.Fixed.IVORY); setHintTextColor(0xFF6E716A.toInt())
+            hint = "Tomorrow half 3 call the bank"
+            textSize = 16f
+            setTextColor(Kit.Fixed.IVORY); setHintTextColor(0xFF85887F.toInt())
             typeface = Kit.sans(context, 400)
-            background = rounded(0xFF1C2522.toInt(), px(14).toFloat(), Kit.Fixed.CHAMPAGNE, px(1))
-            setPadding(px(12), px(9), px(12), px(9))
-            isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            imeOptions = EditorInfo.IME_ACTION_DONE
+            background = rounded(0xFF1C2522.toInt(), px(24).toFloat(), Kit.Fixed.CHAMPAGNE, px(1))
+            setPadding(px(18), px(9), px(18), px(9)); minHeight = px(LINE); gravity = Gravity.CENTER_VERTICAL
+            line()
             contentDescription = "What to remember"
             setOnEditorActionListener { _, action, ev -> if (action == EditorInfo.IME_ACTION_DONE || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { endTie(); true } else false }
         }
+        Lettera(f, ::read) { r -> heard(k, r); f.stateDescription = thread.said }
         tieField = f
-        root.addView(f, tiePlace(k))
+        // Turned on the main screen, the detail in the lower half gives its place to the line
+        panel.visibility = View.GONE; panel.removeAllViews(); whatField = null
+        permit.visibility = View.GONE
+        thread.reading = null; thread.worded = k.id
+        val (lp, foot) = dock()
+        root.addView(f, lp); thread.room = foot
+        // The line comes out of the knot it belongs to
+        val from = thread.at(k)
+        f.alpha = 0f; f.animate().alpha(1f).setDuration(Kit.QUICK).start()
+        settle(f, from.x - px(30), from.y - px(LINE) / 2)
         f.requestFocus()
-        f.postDelayed({ getSystemService(InputMethodManager::class.java)?.showSoftInput(f, 0) }, 60)
+        f.postDelayed({ showKeys(f) }, 60)
     }
 
-    /** Where the tie field sits: beside its knot, wherever the thread now runs. */
-    private fun tiePlace(k: Knot): FrameLayout.LayoutParams {
-        val p = thread.at(k)
-        val fw = px(240)
-        val lp = FrameLayout.LayoutParams(fw, -2)
-        if (thread.orientationHorizontal()) { lp.leftMargin = (p.x - fw / 2).toInt().coerceIn(px(12), root.width - fw - px(12)); lp.topMargin = (p.y + px(34)).toInt() }
-        else { lp.leftMargin = (p.x + px(22)).toInt().coerceAtMost(root.width - fw - px(12)); lp.topMargin = (p.y - px(18)).toInt() }
-        return lp
+    // ---- Alla lettera: the line being typed (22 Dec 2026) ----------------------------------
+
+    private val LINE = 48
+    /** The keyboard's height, 0 when it is away. */
+    private var keys = 0
+    /** The detail while its words are being typed: only the line shows, docked. Holds what was put away. */
+    private var stowed: Map<View, Int>? = null
+    /** The shape the detail was last built for. */
+    private var laidFor: ThreadView.Shape? = null
+    private var lastSaid: String? = null
+
+    /** What the typing fields share: one line, the glass left in view when turned, the thread's own colours. */
+    private fun EditText.line() {
+        isSingleLine = true
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        // Turned, Android would cover the screen with a field of its own and hide the thread
+        imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN
+        textCursorDrawable = android.graphics.drawable.GradientDrawable().apply { setColor(Kit.Fixed.CHAMPAGNE); setSize(px(2), 0) }
+        highlightColor = withAlpha(Kit.Fixed.CHAMPAGNE, 0.3f)
+    }
+
+    private fun showKeys(f: View) { getSystemService(InputMethodManager::class.java)?.showSoftInput(f, 0) }
+
+    /** The line, read: its words, its time or moment, its repeat. An app Nodo can't find leaves the words as they were. */
+    private fun read(raw: String) = Words.read(raw, System.currentTimeMillis()) { name -> Cues.findApp(this, name)?.let { Knot.app(it.first, it.second) } }
+
+    /** The words so far, for [k]: the knot slides to the moment they give, with a soft tick when it changes. */
+    private fun heard(k: Knot, r: Words.Read) {
+        thread.reading = if (!r.understood) null else Knot(k.id, k.text, r.due ?: k.due, k.weight, null, k.repeat, k.pending, r.cue ?: if (r.due == null) k.cue else null).also { repeatFrom(it, r.repeat) }
+        val said = if (r.understood) (if (thread.worded == k.id) thread.said else Words.whenLine(thread.reading!!, System.currentTimeMillis())) else null
+        if (said != null && said != lastSaid) feel.tick(0.35f)
+        lastSaid = said
+        write(1200)
+    }
+
+    /**
+     * Where the line sits while it is typed, and the foot of the room it leaves the thread: above the
+     * keyboard, the width of the cover; on the main screen upright in the half that holds what's to
+     * come, clear of the crease; turned, centred.
+     */
+    private fun dock(): Pair<FrameLayout.LayoutParams, Int> {
+        val (l, _, r, b) = insets.toList()
+        val w = root.width; val wide = w - l - r - px(24)
+        val lp = FrameLayout.LayoutParams(wide, -2, Gravity.BOTTOM or Gravity.START)
+        lp.leftMargin = l + px(12)
+        when (thread.shape) {
+            ThreadView.Shape.COVER_P -> {}
+            ThreadView.Shape.MAIN_P -> { lp.width = w / 2 - px(48); lp.leftMargin = w / 2 + px(24) }
+            // Beside the thread, at its height, which then runs out of the line
+            ThreadView.Shape.COVER_L -> {
+                val foot = root.height - maxOf(b, keys)
+                lp.width = ((w - l - r) * thread.LINE_SHARE).toInt()
+                lp.bottomMargin = root.height - (thread.lineMiddle(foot) + px(LINE) / 2f).toInt()
+                return lp to foot
+            }
+            ThreadView.Shape.MAIN_L -> { lp.width = minOf(wide, px(560)); lp.leftMargin = l + (w - l - r - lp.width) / 2 }
+        }
+        lp.bottomMargin = maxOf(b + px(14), keys + px(10))
+        return lp to root.height - lp.bottomMargin - px(LINE + 8)
+    }
+
+    /** Glides [v] from where it is seen (or from a given place) to where it has just been laid. */
+    private fun settle(v: View, fromX: Float = v.x, fromY: Float = v.y) {
+        v.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(x: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                v.removeOnLayoutChangeListener(this)
+                v.translationX = fromX - l; v.translationY = fromY - t
+                v.animate().translationX(0f).translationY(0f).setDuration(Kit.GLIDE).setInterpolator(Kit.ease).start()
+            }
+        })
+        v.requestLayout()
+    }
+
+    /** The keyboard came, went or changed, or the glass turned: the line and the thread take their places again. */
+    private fun redock() {
+        val f = tieField
+        if (f != null) { val (lp, foot) = dock(); settle(f); f.layoutParams = lp; thread.room = foot; write(900) } else quieten()
+    }
+
+    /**
+     * A knot's detail while its words are being typed: everything but the line steps back, the line
+     * docks above the keyboard, and the thread is left in view for the knot to slide along.
+     */
+    private fun quieten() {
+        if (!::thread.isInitialized || tieField != null) return
+        val k = open?.let { id -> knots.firstOrNull { it.id == id } }
+        val f = whatField
+        val typing = k != null && f != null && keys > 0 && f.hasFocus() && panel.visibility == View.VISIBLE
+        val body = f?.parent as? LinearLayout
+        if (typing && body != null) {
+            if (stowed == null) {
+                stowed = (0 until body.childCount).map { body.getChildAt(it) }.filter { it !== f }.associateWith { it.visibility }
+                stowed!!.keys.forEach { it.visibility = View.GONE }
+                body.setPadding(px(18), px(5), px(18), px(5))
+            }
+            val (lp, foot) = dock()
+            settle(panel); panel.layoutParams = lp
+            thread.room = foot; thread.worded = k!!.id
+            scrim.animate().alpha(0f).setDuration(Kit.QUICK).withEndAction(null).start()
+        } else {
+            val was = stowed
+            thread.worded = null
+            if (was != null) {
+                stowed = null
+                was.forEach { (v, vis) -> v.visibility = vis }
+                body?.setPadding(px(18), px(16), px(18), px(14))
+                if (k != null) { settle(panel); place(k); if (panelTransient) scrim.animate().alpha(1f).setDuration(Kit.SETTLE).start() }
+            }
+        }
+        write(900)
     }
 
     override fun endTie() {
@@ -261,18 +389,22 @@ class MainActivity : Activity(), ThreadView.Listener {
         tieField = null; tieKnot = null
         getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(f.windowToken, 0)
         root.removeView(f)
-        if (k == null) return
-        val q = cued(f.text.toString())
-        val p = Words.parse(q.first, System.currentTimeMillis())
-        if (p.text.isEmpty()) { knots.remove(k); feel.slip() }
-        else {
-            k.text = p.text; p.due?.let { k.due = it; feel.tick() }; k.pending = false
-            repeatFrom(k, p)
-            // A moment in the words ("when I'm home"): the knot waits for it, unless a time was given too
-            if (q.second != null && p.due == null) { k.cue = q.second; feel.tick() }
-            Store.setSeenHint(this)
+        val p = read(f.text.toString())
+        if (k != null) {
+            if (p.text.isEmpty()) { knots.remove(k); feel.slip() }
+            else {
+                k.text = p.text; p.due?.let { k.due = it; feel.tick() }; k.pending = false
+                repeatFrom(k, p.repeat)
+                // A moment in the words ("when I'm home"): the knot waits for it, unless a time was given too
+                if (p.cue != null) { k.cue = p.cue; feel.tick() }
+                Store.setSeenHint(this)
+            }
         }
-        changed()
+        // The knot is where its words put it: the thread opens out again around it
+        thread.reading = null; thread.worded = null; lastSaid = null
+        permits()
+        if (k != null) changed()
+        if (thread.lowerHalfFree()) showNext()
     }
 
     // ---- A knot's detail ------------------------------------------------------------------
@@ -289,6 +421,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         // Turning or folding rebuilds the panel: keep what was being typed into this knot
         val carry = whatField?.takeIf { open == k.id && it.hasFocus() }?.let { it.text.toString() to it.selectionEnd }
         open = k.id; thread.selected = k.id
+        stowed = null; laidFor = thread.shape; thread.reading = null; lastSaid = null
         panel.removeAllViews()
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -297,7 +430,7 @@ class MainActivity : Activity(), ThreadView.Listener {
             isClickable = true
         }
         fill(body, k)
-        carry?.let { (t, at) -> whatField?.apply { setText(t); requestFocus(); setSelection(at.coerceIn(0, t.length)) } }
+        carry?.let { (t, at) -> whatField?.apply { requestFocus(); setText(t); setSelection(at.coerceIn(0, t.length)) } }
         val maxH = (root.height * (if (thread.shape == ThreadView.Shape.COVER_P) 0.72f else 1f)).toInt()
         val scroll = object : ScrollView(this) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(maxOf(px(120), maxH - px(32) - insets[1] - insets[3]), MeasureSpec.AT_MOST))
@@ -310,6 +443,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         }
         if (panelTransient) { scrim.visibility = View.VISIBLE; scrim.animate().alpha(1f).setDuration(Kit.SETTLE).start() }
         else { scrim.alpha = 0f; scrim.visibility = View.GONE }
+        quieten()
     }
 
     private fun refreshDetail(k: Knot) { if (open == k.id && panel.visibility == View.VISIBLE) showDetail(k) }
@@ -334,7 +468,8 @@ class MainActivity : Activity(), ThreadView.Listener {
 
     private fun closeDetail() {
         if (thread.lowerHalfFree()) { showNext(); return }
-        open = null; thread.selected = null
+        open = null; thread.selected = null; thread.reading = null; thread.worded = null; stowed = null
+        whatField?.let { if (it.hasFocus()) getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }; whatField = null
         panel.animate().alpha(0f).translationY(px(10).toFloat()).setDuration(Kit.QUICK).withEndAction { panel.visibility = View.GONE; panel.removeAllViews() }.start()
         scrim.animate().alpha(0f).setDuration(Kit.QUICK).withEndAction { scrim.visibility = View.GONE }.start()
     }
@@ -346,21 +481,21 @@ class MainActivity : Activity(), ThreadView.Listener {
         val what = EditText(this).apply {
             whatField = this
             setText(k.text); textSize = 20f; setTextColor(Kit.Fixed.IVORY); typeface = Kit.sans(context, 400)
-            background = null; setPadding(0, px(2), 0, px(6)); isSingleLine = true
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES; imeOptions = EditorInfo.IME_ACTION_DONE
+            background = null; setPadding(0, px(2), 0, px(6)); line()
             contentDescription = "Reminder"
             fun commit() {
-                val q = cued(text.toString())
-                val p = Words.parse(q.first, System.currentTimeMillis())
-                if (p.text.isNotEmpty() && (p.text != k.text || p.due != null || q.second != null || p.repeat != null)) {
-                    k.text = p.text; p.due?.let { k.due = it; k.done = null; k.cue = null }
-                    repeatFrom(k, p)
-                    if (q.second != null && p.due == null) { k.cue = q.second; k.done = null }
-                    changed()
-                }
+                val p = read(text.toString())
                 getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(windowToken, 0); clearFocus()
+                // Tied: the panel is built again from the knot, not from the words just read
+                whatField = null
+                if (p.text.isNotEmpty() && (p.text != k.text || p.understood)) {
+                    k.text = p.text; p.due?.let { k.due = it; k.done = null; k.cue = null }
+                    repeatFrom(k, p.repeat)
+                    if (p.cue != null) { k.cue = p.cue; k.done = null }
+                }
+                changed()
             }
-            setOnEditorActionListener { _, a, _ -> if (a == EditorInfo.IME_ACTION_DONE) { commit(); true } else false }
+            setOnEditorActionListener { _, a, ev -> if (a == EditorInfo.IME_ACTION_DONE || ev?.keyCode == KeyEvent.KEYCODE_ENTER) { if (whatField === this) commit(); true } else false }
         }
         body.addView(what, LinearLayout.LayoutParams(-1, -2))
         body.addView(View(this).apply { setBackgroundColor(withAlpha(Kit.Fixed.CHAMPAGNE, 0.18f)) }, LinearLayout.LayoutParams(-1, px(1)))
@@ -368,6 +503,13 @@ class MainActivity : Activity(), ThreadView.Listener {
         fun due() = System.currentTimeMillis().let { n -> Words.whenLine(k, n) + Tenuta.tail(Tenuta.next(k, knots, Tenuta.holds(this), n)) }
         val whenText = text(due(), 13.5f, if (k.late(now)) 0xFFFF6A6F.toInt() else Kit.Fixed.CHAMPAGNE, 400).apply { setPadding(0, px(8), 0, 0) }
         body.addView(whenText)
+        // Alla lettera: words typed here glow and move the knot just as a new knot's do
+        Lettera(what, ::read) { r ->
+            heard(k, r)
+            val say = thread.reading?.let { Words.whenLine(it, System.currentTimeMillis()) }
+            whenText.text = say ?: due(); what.stateDescription = say
+            whenText.setTextColor(if ((thread.reading ?: k).late(System.currentTimeMillis())) 0xFFFF6A6F.toInt() else Kit.Fixed.CHAMPAGNE)
+        }
 
         body.addView(label("Later"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -423,8 +565,8 @@ class MainActivity : Activity(), ThreadView.Listener {
     // ---- Ricorrenza: repeats (11 Dec 2026) -------------------------------------------------
 
     /** A repeat read from the words onto [k]: monthly and yearly keep the day the knot now sits on. */
-    private fun repeatFrom(k: Knot, p: Words.Parsed) {
-        val r = p.repeat ?: return
+    private fun repeatFrom(k: Knot, read: String?) {
+        val r = read ?: return
         k.repeat = when (Knot.kind(r)) { Knot.MONTHLY, Knot.YEARLY -> Knot.repeatFor(Knot.kind(r), k.due); else -> r }
     }
 
@@ -513,18 +655,6 @@ class MainActivity : Activity(), ThreadView.Listener {
     /** Location given back after it was turned off for Nodo: then "Allow all the time" too. */
     private val ASK_FINE = 43
 
-    /**
-     * The words without their moment, and the moment as a cue: home, or an installed app found by
-     * its name. An app Nodo can't find leaves the words as they were, so nothing is lost.
-     */
-    private fun cued(raw: String): Pair<String, String?> {
-        val c = Words.cue(raw)
-        if (c.home) return c.text to Knot.HOME
-        val name = c.app ?: return raw to null
-        val app = Cues.findApp(this, name) ?: return raw to null
-        return c.text to Knot.app(app.first, app.second)
-    }
-
     // ---- Settings: a tap on the name ------------------------------------------------------
 
     override fun settings() {
@@ -533,7 +663,8 @@ class MainActivity : Activity(), ThreadView.Listener {
             // How it works (30 Nov 2026): folded, first in the sheet, rather than at its foot. The
             // thread's notes from the doctrine card join it; the doctrine now lives on the site only.
             s.body.addView(howItWorks("Tying, moving and finishing knots", listOf(
-                "Pull the loose end" to "A knot forms under your finger. Type what to remember; a time in the words (\"Friday 9\", \"in 20 min\", \"tomorrow at 3pm\") moves it there.",
+                "Pull the loose end" to "A knot forms under your finger. Type what to remember, with its time as you'd say it: \"tonight at 10\", \"tomorrow 3\", \"half 3\", \"quarter to 9\", \"in a fortnight\".",
+                "The words that glow" to "Are the ones Nodo has read as a time, a place or a repeat. The knot slides to that moment as you type, with the time beside it, so you can see it's right before you tie it. On its own, 1 to 7 is the afternoon; an hour already gone this morning means this evening.",
                 "Drag a knot" to "Along the thread to move it; across the crease to mark it done. The thread follows the finger while its neighbours slide to make room.",
                 "Stretch the thread" to "Spread today out or squeeze next week in. It eases back on its own.",
                 "Tap a knot" to "Later, weight, repeat, done or untie. The detail comes forward only then.",
@@ -806,22 +937,28 @@ class MainActivity : Activity(), ThreadView.Listener {
     // ---- For the shapes test: where the parts that must be in view ended up -------------------
 
     private fun record() {
-        root.viewTreeObserver.addOnGlobalLayoutListener(object : ViewTreeObserver.OnGlobalLayoutListener {
-            override fun onGlobalLayout() {
-                if (thread.height <= 0) return
-                root.postDelayed({
-                    val o = IntArray(2).also { thread.getLocationInWindow(it) }
-                    val boxes = thread.parts().entries.joinToString(", ") { (k, r) -> "\"$k\": [${(r.left + o[0]).toInt()}, ${(r.top + o[1]).toInt()}, ${(r.right + o[0]).toInt()}, ${(r.bottom + o[1]).toInt()}]" }
-                    // The open knot's field, for the windows test: where it is and what it holds
-                    val wf = whatField?.takeIf { it.isAttachedToWindow }
-                    val what = wf?.let { f -> val p = IntArray(2).also { f.getLocationInWindow(it) }
-                        ", \"what\": {\"box\": [${p[0]}, ${p[1]}, ${p[0] + f.width}, ${p[1] + f.height}], \"text\": ${org.json.JSONObject.quote(f.text.toString())}}" } ?: ""
-                    val json = "{\"shape\": \"${thread.shape}\", \"rotation\": ${display?.rotation ?: 0}, \"origin\": [${o[0]}, ${o[1]}], \"view\": [${thread.width}, ${thread.height}], " +
-                        "\"insets\": [${insets[0]}, ${insets[1]}, ${insets[2]}, ${insets[3]}], \"parts\": {$boxes}$what}"
-                    runCatching { java.io.File(filesDir, "layout.json").writeText(json) }
-                }, 400)
-            }
-        })
+        root.viewTreeObserver.addOnGlobalLayoutListener(ViewTreeObserver.OnGlobalLayoutListener { if (thread.height > 0) write(400) })
+    }
+
+    private val writing = Runnable {
+        val o = IntArray(2).also { thread.getLocationInWindow(it) }
+        val boxes = thread.parts().entries.joinToString(", ") { (k, r) -> "\"$k\": [${(r.left + o[0]).toInt()}, ${(r.top + o[1]).toInt()}, ${(r.right + o[0]).toInt()}, ${(r.bottom + o[1]).toInt()}]" }
+        // The open knot's field, for the windows test: where it is and what it holds; and the line
+        // being typed, with what has been read from it
+        fun box(f: EditText) = IntArray(2).also { f.getLocationInWindow(it) }.let { p -> "\"box\": [${p[0]}, ${p[1]}, ${p[0] + f.width}, ${p[1] + f.height}], \"text\": ${org.json.JSONObject.quote(f.text.toString())}" }
+        val what = whatField?.takeIf { it.isAttachedToWindow }?.let { ", \"what\": {${box(it)}}" } ?: ""
+        val line = (tieField ?: whatField?.takeIf { stowed != null })?.takeIf { it.isAttachedToWindow }?.let { f ->
+            ", \"line\": {${box(f)}, \"said\": ${org.json.JSONObject.quote(thread.said ?: "")}, \"read\": ${thread.reading != null}, \"keys\": $keys}" } ?: ""
+        val json = "{\"shape\": \"${thread.shape}\", \"rotation\": ${display?.rotation ?: 0}, \"origin\": [${o[0]}, ${o[1]}], \"view\": [${thread.width}, ${thread.height}], " +
+            "\"insets\": [${insets[0]}, ${insets[1]}, ${insets[2]}, ${insets[3]}], \"parts\": {$boxes}$what$line}"
+        runCatching { java.io.File(filesDir, "layout.json").writeText(json) }
+    }
+    private var due = false; private var again = false
+    /** Records soon. Asked again before then, it records once more after: the last state is always kept, and never put off for ever. */
+    private fun write(after: Long) {
+        if (due) { again = true; return }
+        due = true
+        root.postDelayed({ due = false; writing.run(); if (again) { again = false; write(400) } }, after)
     }
 }
 
