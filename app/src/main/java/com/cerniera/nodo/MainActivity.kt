@@ -88,7 +88,9 @@ class MainActivity : Activity(), ThreadView.Listener {
         intent?.getStringExtra("matrix")?.let { tag ->
             val ground = com.cerniera.kit.Ground.flat(0xFF1B211E.toInt())
             val now = System.currentTimeMillis()
-            for (sz in listOf("192x164", "255x164", "255x267", "255x361", "128x267", "177x226", "177x300", "177x480", "385x226", "385x480", "560x300", "300x120", "110x110")) {
+            for (sz in listOf("192x164", "255x164", "255x267", "255x361", "128x267", "177x226", "177x300", "177x480", "385x226", "385x480", "560x300", "300x120", "110x110",
+                // One column: the cover on its side (24 Dec 2026)
+                "72x360", "96x380", "130x420", "72x200", "340x170", "248x184", "260x260", "430x536")) {
                 val (w, h) = sz.split("x").map { it.toFloat() }
                 val b = Painter.draw(this, w, h, 2.625f, com.cerniera.kit.Finish.VETRO, ground, knots, now, 24f).bitmap
                 java.io.File(filesDir, "matrix-$tag-$sz.png").outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
