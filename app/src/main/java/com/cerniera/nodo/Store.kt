@@ -9,6 +9,9 @@ import java.time.ZoneId
 /**
  * The thread, kept on the phone in the app's preferences as one JSON list. Every save re-arms the
  * reminders, so the alarms always match what the thread shows.
+ *
+ * Whoever reads the thread, changes it and saves it does so inside `synchronized(Store)`: moments
+ * come on a thread of their own, and two changes at once would lose one (24 Dec 2026).
  */
 object Store {
     private fun prefs(c: Context) = c.getSharedPreferences("nodo", Context.MODE_PRIVATE)

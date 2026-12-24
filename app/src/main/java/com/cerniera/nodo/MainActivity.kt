@@ -58,6 +58,8 @@ class MainActivity : Activity(), ThreadView.Listener {
     private lateinit var panel: FrameLayout
     private lateinit var permit: TextView
     private var knots: MutableList<Knot> = mutableListOf()
+    /** The thread as Nodo last read or wrote it: what [join] tells the two sides' changes apart by. */
+    private var base: List<Knot> = emptyList()
     private var open: Int? = null
     /** The open knot's text field, so an edit in progress survives the panel being rebuilt. */
     private var whatField: EditText? = null
@@ -82,7 +84,7 @@ class MainActivity : Activity(), ThreadView.Listener {
             "one" -> Store.save(this, mutableListOf(Knot(1, "Run bath", System.currentTimeMillis() + 50 * MIN)))
             "none" -> Store.save(this, mutableListOf())
         }
-        knots = Store.load(this)
+        take()
         // Test only (22 Nov 2026): the widget at the family's size matrix, written to files/matrix-<tag>-WxH.png,
         // and, with the examples, the picker's preview on the family's one canvas (960 px at 2.625 px per dp)
         intent?.getStringExtra("matrix")?.let { tag ->
@@ -148,7 +150,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         // Test only (Tenuta): late knots as if they last spoke this many minutes earlier, after so many returns
         if (i.hasExtra("age")) { Tenuta.age(this, i.getIntExtra("age", 0), if (i.hasExtra("returns")) i.getIntExtra("returns", 0) else null); Reminders.armReturn(this, knots); thread.kick() }
         // The emulator test sends a moment as the family's apps will
-        i.getStringExtra("cue")?.let { what -> Cues.fire(this, what); knots.clear(); knots += Store.load(this); thread.kick() }
+        i.getStringExtra("cue")?.let { what -> Cues.fire(this, what); join(); thread.kick() }
         val id = i.getIntExtra("knot", -1)
         root.post {
             when {
@@ -175,14 +177,12 @@ class MainActivity : Activity(), ThreadView.Listener {
         // After a crash Nodo opens on the report alone (Crash.show): nothing else exists yet
         if (!::thread.isInitialized) return
         // Done or Later may have been pressed on a notification while Nodo was away
-        if (tieField == null) { knots = Store.load(this); thread.knots = knots; open?.let { id -> knots.firstOrNull { it.id == id }?.let { showDetail(it) } ?: closeDetail() } }
+        if (tieField != null) join() else { take(); thread.knots = knots; open?.let { id -> knots.firstOrNull { it.id == id }?.let { showDetail(it) } ?: closeDetail() } }
         Reminders.arm(this, knots, seen = true)
         permits()
         // The backup for home: opened on home's Wi-Fi, knots tied away from home come due
         Thread {
-            if (Cues.checkHere(applicationContext) > 0) runOnUiThread {
-                if (tieField == null) { knots = Store.load(this); thread.knots = knots; thread.invalidate() }
-            }
+            if (Cues.checkHere(applicationContext) > 0) Store.outside()
         }.start()
         root.post { if (thread.lowerHalfFree() && open == null && tieField == null) showNext() }
     }
@@ -190,14 +190,25 @@ class MainActivity : Activity(), ThreadView.Listener {
     override fun onStart() { super.onStart(); Store.watcher = { outside() } }
     override fun onStop() { Store.watcher = null; super.onStop() }
 
+    /** The stored thread, afresh. */
+    private fun take() { base = Store.load(this); knots = base.map { Weave.copy(it) }.toMutableList() }
+
+    /** What changed in the stored thread, brought into the one in hand. */
+    private fun join() {
+        val named = tieKnot?.id
+        synchronized(Store) { val stored = Store.load(this); Weave.join(base, knots, stored); base = stored }
+        // A knot still being named isn't stored yet: if its number was taken meanwhile, the line follows it
+        tieKnot?.let { k -> if (k.id != named) { thread.worded = k.id; tieField?.let { f -> heard(k, read(f.text.toString())) } } }
+    }
+
+    /** Saves the thread in hand, never over a change made outside it. */
+    private fun keep() = synchronized(Store) { join(); Store.save(this, knots); base = Store.load(this) }
+
     /** The thread changed outside Nodo (Done in the shade, a knot coming back): take it up where it stands. */
     private fun outside() {
         if (!::thread.isInitialized) return
         if (thread.held()) { root.postDelayed({ if (Store.watcher != null) outside() }, 400); return }
-        val fresh = Store.load(this)
-        // A knot still being named isn't stored yet: it stays on the thread
-        tieKnot?.let { k -> if (fresh.any { it.id == k.id }) k.id = Store.newId(fresh); fresh += k }
-        knots = fresh; thread.renew(knots)
+        join(); thread.renew(knots)
         if (tieField != null) return
         open?.let { id -> val k = knots.firstOrNull { it.id == id }; if (k != null && (k.done == null || panelTransient)) refreshDetail(k)
             else { closeDetail(); if (!panelTransient && next() == null) { open = null; panel.visibility = View.GONE } } }
@@ -238,7 +249,7 @@ class MainActivity : Activity(), ThreadView.Listener {
 
     // ---- The thread's listener -------------------------------------------------------------
 
-    override fun changed() { Store.save(this, knots); thread.kick(); open?.let { id -> knots.firstOrNull { it.id == id }?.let { refreshDetail(it) } } }
+    override fun changed() { keep(); thread.kick(); open?.let { id -> knots.firstOrNull { it.id == id }?.let { refreshDetail(it) } } }
 
     override fun tapped(k: Knot) { showDetail(k) }
 
@@ -540,7 +551,7 @@ class MainActivity : Activity(), ThreadView.Listener {
             grip.text = Tenuta.words(k.weight)
             // Weighed while already late: it holds from now, not from when it first spoke
             if (k.late(System.currentTimeMillis())) Tenuta.said(this, listOf(k))
-            Store.save(this, knots); thread.kick()
+            keep(); thread.kick()
             whenText.text = due()
         })
         if (!beside) body.addView(grip.apply { setPadding(0, px(6), 0, 0) })
@@ -551,13 +562,13 @@ class MainActivity : Activity(), ThreadView.Listener {
         acts.addView(primary(if (k.done != null) "Not done" else "Done") {
             if (k.done != null) { k.done = null; feel.slip(); if (k.due < System.currentTimeMillis()) k.due = snap(System.currentTimeMillis() + HOUR, System.currentTimeMillis()) }
             else { Store.done(knots, k); feel.cinch() }
-            Store.save(this, knots); thread.kick()
+            keep(); thread.kick()
             if (panelTransient) closeDetail() else showNext()
         }.apply { setPadding(px(22), px(11), px(22), px(11)); textSize = 14.5f })
         acts.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         fun ghost(s: String, go: () -> Unit) = text(s, 14f, 0xFFA9A496.toInt(), 400).apply { setPadding(px(10), px(10), px(10), px(10)); pressable(); setOnClickListener { go() } }
         acts.addView(ghost("Untie") {
-            knots.remove(k); feel.slip(); Store.save(this, knots); thread.kick()
+            knots.remove(k); feel.slip(); keep(); thread.kick()
             if (panelTransient) closeDetail() else { open = null; showNext(); if (next() == null) { panel.visibility = View.GONE } }
         })
         if (panelTransient) acts.addView(ghost("Close") { closeDetail() })
@@ -587,7 +598,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         var daysOpen = Knot.kind(k.repeat) == Knot.DAYS
         fun chosen() = if (daysOpen) Knot.DAYS else Knot.kind(k.repeat).let { if (it in kinds) it else Knot.NONE }
         lateinit var paint: () -> Unit
-        fun set(r: String) { k.repeat = r; Store.save(this, knots); thread.kick(); paint() }
+        fun set(r: String) { k.repeat = r; keep(); thread.kick(); paint() }
 
         kinds.forEachIndexed { i, kind ->
             chips.addView(chip(Knot.KIND_NAMES[i]) {

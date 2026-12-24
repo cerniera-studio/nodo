@@ -226,13 +226,15 @@ class ActionReceiver : BroadcastReceiver() {
         // A tap on the widget's Done also tells the widget where it sits
         NodoWidget.seatFrom(c, i)
         val id = i.getIntExtra("id", -1)
-        val knots = Store.load(c)
-        val k = knots.firstOrNull { it.id == id } ?: return
-        when (i.action) {
-            DONE -> Store.done(knots, k)
-            LATER -> { k.due = snap(System.currentTimeMillis() + i.getIntExtra("mins", 15) * MIN, System.currentTimeMillis()); k.done = null }
+        synchronized(Store) {
+            val knots = Store.load(c)
+            val k = knots.firstOrNull { it.id == id } ?: return
+            when (i.action) {
+                DONE -> Store.done(knots, k)
+                LATER -> { k.due = snap(System.currentTimeMillis() + i.getIntExtra("mins", 15) * MIN, System.currentTimeMillis()); k.done = null }
+            }
+            Store.save(c, knots)
         }
-        Store.save(c, knots)
         Reminders.dismiss(c, id)
         Store.outside()
     }
