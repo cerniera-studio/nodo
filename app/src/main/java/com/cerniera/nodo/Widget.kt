@@ -182,16 +182,18 @@ object Painter {
             else if (k.due - now < HOUR) "Tomorrow " + Words.hm(k.due, z) else Words.whenLine(k, now, z)
     }
 
-    fun draw(c: Context, w: Float, h: Float, density: Float, finish: Finish, ground: Ground, knots: List<Knot>, now: Long, radius: Float = 24f): Picture {
+    fun draw(c: Context, w: Float, full: Float, density: Float, finish: Finish, ground: Ground, knots: List<Knot>, now: Long, radius: Float = 24f): Picture {
+        // The content keeps clear of the strip where a launcher draws a stack's dots; the finish fills the whole widget (24 Dec 2026)
+        val h = full - com.cerniera.kit.Spec.dots(w, full)
         // Kept within what a launcher accepts for a widget's picture
-        val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * h)))
-        val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (h * d).toInt()), Bitmap.Config.ARGB_8888)
+        val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * full)))
+        val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (full * d).toInt()), Bitmap.Config.ARGB_8888)
         val cv = Canvas(bmp); cv.scale(d, d)
         val p = Paint(Paint.ANTI_ALIAS_FLAG); val st = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         val sans6 = Kit.sans(c, 600); val sans5 = Kit.sans(c, 500); val sans4 = Kit.sans(c, 400); val display = Kit.display(c)
         // The finish, painted by the Kit exactly as Fold Widgets paints its own: one ink for the whole
         // widget, proven legible over what lies behind it
-        val surface = Surface(finish, ground, w, h, min(radius, min(w, h) / 2), 1.1f / d)
+        val surface = Surface(finish, ground, w, full, min(radius, min(w, full) / 2), 1.1f / d)
         surface.paint(cv)
         val ink = surface.ink(w / 2, h / 2); val muted = surface.muted(w / 2, h / 2); val faint = a(ink, 0.3f)
         val glowCol = surface.accent(w / 2, h / 2)
@@ -233,7 +235,7 @@ object Painter {
         val ahead = open.filter { !it.late(now) }.sortedBy { it.due }
         val focus = late.firstOrNull() ?: ahead.firstOrNull()
         val todayCount = ahead.count { Words.dayStart(it.due) == Words.dayStart(now) }
-        val tall = Grammar.shape(w, h) == Grammar.Shape.COLUMN   // the family's shape test (h ≥ 1.25 w)
+        val tall = Grammar.shape(w, full) == Grammar.Shape.COLUMN   // the family's shape test (h ≥ 1.25 w)
         val small = w < 170f || h < 120f
         // The whole composition grows with the widget, as Fold Widgets' do from 300 dp: a larger
         // widget is the same design at a larger scale, never a small one floating in space
