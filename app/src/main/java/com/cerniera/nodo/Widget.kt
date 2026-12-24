@@ -373,7 +373,9 @@ object Painter {
          */
         fun rows(list: List<Knot>, top: Float, bottom: Float, z: Float, cols: Int) {
             val lines = (list.size + cols - 1) / cols; if (lines == 0) return
-            val pitch = (bottom - top) / lines; val between = 28f * z
+            val between = 28f * z
+            // The same air above and below every row's words, the last row's words standing on the foot
+            val capH = 14f * z * 0.7f; val air = (bottom - top - lines * capH) / (2 * lines - 1); val pitch = capH + 2 * air
             val cw = (w - 2 * pad - (cols - 1) * between) / cols
             val wp = Grammar.paint(c, 12.5f * z, f.glow, 600)
             val whens = list.map { shortWhen(it) }
@@ -381,9 +383,8 @@ object Painter {
             list.forEachIndexed { i, kk ->
                 val x = pad + (i / lines) * (cw + between); val y0 = top + (i % lines) * pitch
                 p.shader = null; p.color = (ink and 0x00FFFFFF) or 0x1F000000; cv.drawRect(x, y0, x + cw, y0 + 0.75f, p)
-                // The last row's words stand on the foot; every row's sit alike under its line
                 val np = com.cerniera.kit.Sliver.line(c, kk.text, ink, cw - tw, listOf(14f, 13.5f, 13f, 12.5f, 12f, 11.5f).map { it * z }, 500) ?: Grammar.paint(c, 11.5f * z, ink, 500)
-                val base = y0 + pitch - ((pitch - Grammar.cap(np)) / 2f).coerceAtMost(9f * z).let { if (i % lines == lines - 1) 0f else it }
+                val base = y0 + air + capH
                 wp.color = if (kk.late(now)) f.late else f.glow
                 cv.drawText(whens[i], x, base, wp)
                 (Grammar.words(kk.text, np, cw - tw) ?: Grammar.fit(kk.text, np, cw - tw)).let { cv.drawText(it, x + tw, base, np) }
