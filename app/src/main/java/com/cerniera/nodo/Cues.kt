@@ -67,7 +67,7 @@ object Cues {
      * A moment has come: [what] is "home" or "app:<package>". Every open knot waiting for it is
      * notified and moved to now. Returns how many.
      */
-    fun fire(c: Context, what: String, only: Set<Int>? = null): Int {
+    fun fire(c: Context, what: String, only: Set<Int>? = null): Int = synchronized(Store) {
         val knots = Store.load(c)
         val now = System.currentTimeMillis()
         val due = knots.filter { k ->
@@ -75,7 +75,7 @@ object Cues {
             k.done == null && cue != null && (only == null || k.id in only) &&
                 (cue == what || (what.startsWith("app:") && Knot.appOf(cue) == what.removePrefix("app:")))
         }
-        if (due.isEmpty()) return 0
+        if (due.isEmpty()) return@synchronized 0
         due.forEach { k ->
             val why = if (k.cue == Knot.HOME) "You're home" else "Opened " + k.cue!!.substringAfter('|')
             k.cue = null; k.due = now
@@ -84,7 +84,7 @@ object Cues {
         Tenuta.said(c, due, now)
         Store.save(c, knots)
         android.util.Log.i("Nodo", "moment $what untied ${due.size} knot(s)")
-        return due.size
+        due.size
     }
 
     /** Packages that knots are waiting for, for the apps that can see what's in front. */
