@@ -16,6 +16,9 @@ adb logcat -c
 adb shell am start -n $PKG/.MainActivity; sleep 6; shot empty
 adb shell am force-stop $PKG
 
+# Two hands on one thread (24 Dec 2026): first, as losing a knot is the worst Nodo can do
+bash tools/hold.sh || exit 1
+
 # The example thread, in the four shapes (each with its detail open)
 adb shell am start -n $PKG/.MainActivity --es seed examples; sleep 5; shot home
 bash tools/shapes.sh

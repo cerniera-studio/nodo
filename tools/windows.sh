@@ -101,9 +101,18 @@ if [ -z "$f" ]; then
   warn "Editing a knot: its detail didn't open; skipped"
 else
   set -- ${f#*|}
-  adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 1
-  adb shell input keyevent KEYCODE_MOVE_END
-  adb shell input text "%sedited"; sleep 1; shot edit-upright
+  # A slow emulator can take the tap and miss the typing (24 Dec 2026, main's run 153: the field still
+  # held its saved words before the turn). So see the words land first, or the turn proves nothing
+  saved=${f%%|*}; landed=
+  for try in 1 2 3; do
+    adb shell input tap $(( ($1 + $3) / 2 )) $(( ($2 + $4) / 2 )); sleep 2
+    adb shell input keyevent KEYCODE_MOVE_END
+    adb shell input text "%sedited"; sleep 4
+    now=$(what); typed=${now%%|*}
+    [ ${#typed} -gt ${#saved} ] && { landed=1; break; }
+    [ -n "$now" ] && set -- ${now#*|}
+  done
+  shot edit-upright
   adb shell run-as $PKG rm -f files/layout.json
   adb shell settings put system user_rotation 1; sleep 4; shot edit-turned
   after=$(what); after=${after%%|*}
@@ -112,7 +121,9 @@ else
   # survived if the field still holds more than the saved words. The old bug put the saved words back.
   orig=${f%%|*}
   # (The cursor lands where the test tapped, so the typing can land mid-word: only the length counts)
-  if [ -n "$after" ] && [ "$after" != "$orig" ] && [ ${#after} -gt ${#orig} ]; then
+  if [ -z "$landed" ]; then
+    warn "Editing a knot: the emulator never typed the words; the turn was not tested"
+  elif [ -n "$after" ] && [ "$after" != "$orig" ] && [ ${#after} -gt ${#orig} ]; then
     note "Editing a knot: the words being typed survived the turn ('$after')"
   else
     fail "Editing a knot: the words being typed were lost on the turn ('$orig' became '${after:-no field}')"
