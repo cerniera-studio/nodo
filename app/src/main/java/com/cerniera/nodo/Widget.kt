@@ -126,6 +126,7 @@ class NodoWidget : AppWidgetProvider() {
                             .putExtra(SEAT_SIZE, floatArrayOf(s.width, s.height)),
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 } else rv.setViewVisibility(R.id.done, android.view.View.GONE)
+                com.cerniera.kit.Cornice.hang(c, rv, id, s, "Nodo", com.cerniera.kit.Cornice.part("face", pic.bitmap, pic.bitmap.width / s.width, com.cerniera.kit.CorniceRules.Fit.CENTER))
                 map[s] = rv
             }
             return if (map.size == 1) map.values.first() else RemoteViews(map)
@@ -188,7 +189,8 @@ object Painter {
         // Kept within what a launcher accepts for a widget's picture
         val d = min(density, sqrt(1_600_000f * com.cerniera.kit.WidgetBudget.scale(c) / (w * full)))
         val bmp = Bitmap.createBitmap(max(1, (w * d).toInt()), max(1, (full * d).toInt()), Bitmap.Config.ARGB_8888)
-        val cv = Canvas(bmp); cv.scale(d, d)
+        // Notes where each word lands, for Collaudo (Cornice)
+        val cv = com.cerniera.kit.Cornice.canvas(bmp); cv.scale(d, d)
         val p = Paint(Paint.ANTI_ALIAS_FLAG); val st = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
         val sans6 = Kit.sans(c, 600); val sans5 = Kit.sans(c, 500); val sans4 = Kit.sans(c, 400); val display = Kit.display(c)
         // The finish, painted by the Kit exactly as Fold Widgets paints its own: one ink for the whole
@@ -213,6 +215,8 @@ object Painter {
             if (cur.isNotEmpty()) out += cur
             if (out.size > lines) { while (out.size > lines) out.removeAt(out.size - 1); var l = out.last(); while (p.measureText("$l…") > maxW && l.isNotEmpty()) l = l.dropLast(1); out[lines - 1] = "$l…" }
             return out.map { l -> var t = l; while (p.measureText(t) > maxW && t.length > 1) t = t.dropLast(2) + "…"; t }
+                // What was shortened, for Collaudo: the last line stands for the rest of the words, any other for its own
+                .also { l -> l.forEach { t -> if (t.endsWith("…") && !s.endsWith(t)) com.cerniera.kit.CorniceRules.shortened(s, t, mid = t.trimEnd('…').trim().split(" ").last() !in s.split(" ")) } }
         }
         fun knot(x: Float, y: Float, r: Float, body: Int, glow: Boolean, double: Boolean, vertical: Boolean) {
             cv.save(); cv.translate(x, y); if (vertical) cv.rotate(90f)
