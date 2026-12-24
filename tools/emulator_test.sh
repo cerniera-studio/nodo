@@ -97,10 +97,9 @@ for fin in VETRO CRISTALLO GOCCIA SMOKE MEMBRANE ROSSO AVORIO CARBONIO CERAMICA 
 done
 # Goccia beside Cristallo and Vetro, on a made-up home screen over four wallpapers, each widget
 # reading the slice truly behind it
-adb shell appops set --uid $PKG MANAGE_EXTERNAL_STORAGE allow
 for wall in tools/walls/*.jpg; do
-  n=$(basename "$wall" .jpg); adb push "$wall" /sdcard/Download/$n.jpg >/dev/null
-  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open scene --es wall /sdcard/Download/$n.jpg --es finishes GOCCIA,CRISTALLO,VETRO; sleep 4
+  n=$(basename "$wall" .jpg); adb push "$wall" /data/local/tmp/$n.jpg >/dev/null; adb shell "cat /data/local/tmp/$n.jpg | run-as $PKG sh -c 'cat > files/$n.jpg'"
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open scene --es wall /data/data/$PKG/files/$n.jpg --es finishes GOCCIA,CRISTALLO,VETRO; sleep 4
   adb exec-out screencap -p > "shot-scene-$n.png"
 done
 # Fold Widgets' four corners, at 4x2
@@ -124,6 +123,43 @@ sleep 75
 adb shell cmd statusbar expand-notifications; sleep 2; shot notification
 adb shell dumpsys notification --noredact > notes.txt
 grep -q "Test knot from the emulator" notes.txt && note "Reminder arrived as a notification" || note "::error::the reminder did not arrive"
+
+# Before Android asks for location all the time, Nodo says what for
+for s in cover:320:823x1920 cover-turned:320:1920x823 main:280:1503x1568; do
+  IFS=: read -r name den size <<< "$s"; adb shell wm density $den; adb shell wm size $size; sleep 3
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open notice; sleep 4; shot notice-$name
+done
+adb shell wm density 320; adb shell wm size 823x1920; sleep 3
+
+# What Nodo shares, it shares with the family alone: the adb shell stands in for any other app
+for path in apps next; do
+  adb shell content query --uri content://com.cerniera.nodo.cues/$path 2>&1 | tee refused-$path.txt | grep -q "shared with Cerniera's apps only" && note "A stranger asking for /$path is refused" || note "::error::a stranger asking for /$path was not refused: $(head -c 200 refused-$path.txt)"
+done
+# With no Fold Taskbar on the phone, "when I open Settings" is only words: nothing could untie it
+adb shell am force-stop $PKG
+adb shell am start -n $PKG/.MainActivity --es add "'next time I open Settings check the wifi'"; sleep 3
+thread() { adb shell run-as $PKG cat shared_prefs/nodo.xml | python3 -c "
+import sys, re, json, html
+m = re.search(r'name=\"knots\">(.*?)</string>', sys.stdin.read(), re.S)
+for k in json.loads(html.unescape(m.group(1))) if m else []: print(k['id'], k.get('cue', '-'), k['text'], sep='|')"; }
+thread | grep -q "|-|Next time I open Settings check the wifi" && note "Without Fold Taskbar, an app's knot is plain words" || note "::error::without Fold Taskbar: $(thread | grep -i wifi)"
+# With it, the knot waits, and the bar's word (through the provider, which checks who is calling) unties it
+FT=com.fergusonconsultancy.foldtaskbar
+if curl -sSfL -o FoldTaskbar.apk "${FT_URL:-https://github.com/cerniera-studio/fold-taskbar/releases/latest/download/FoldTaskbar.apk}"; then
+  adb shell wm density 280; adb shell wm size 1503x1568; sleep 3   # the bar shows on the main screen
+  adb install -r -g FoldTaskbar.apk >/dev/null
+  adb shell appops set $FT SYSTEM_ALERT_WINDOW allow
+  adb shell settings put secure enabled_accessibility_services $FT/$FT.TaskbarService; adb shell settings put secure accessibility_enabled 1; sleep 8
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es add "'next time I open Settings check the router'"; sleep 3
+  thread | grep -q "|app:com.android.settings|Settings|Check the router" && note "With Fold Taskbar, the knot waits for the app" || note "::error::with Fold Taskbar: $(thread | grep -i router)"
+  adb shell input keyevent KEYCODE_HOME; sleep 3; adb logcat -c
+  adb shell am start -a android.settings.SETTINGS; sleep 8
+  thread | grep -q "|-|Check the router" && note "Opening it untied the knot, by way of the provider" || note "::error::opening Settings did not untie its knot: $(thread | grep -i router)"
+  adb logcat -d | grep -iE "Nodo's knots are shared|moment app" | head -5 | sed 's/^/  /' >> walk.txt
+  adb shell settings delete secure enabled_accessibility_services; adb shell pm uninstall $FT >/dev/null
+  adb shell wm density 320; adb shell wm size 823x1920; sleep 3
+else note "::error::Fold Taskbar's release could not be fetched"; fi
+adb shell input keyevent KEYCODE_HOME
 
 # Fluido: a knot that waits for home, then the moment (as Wi-Fi reaching home would send it)
 adb shell cmd statusbar collapse; sleep 1
@@ -225,7 +261,7 @@ if [ -s fw.apk ] && adb install -r fw.apk >/dev/null 2>&1; then
   adb shell settings put secure enabled_accessibility_services $FW/$FW.LiveService
   adb shell settings put secure accessibility_enabled 1
   # Both may see the wallpaper image, as on the phone, so live mode can also line it up and measure its tint
-  adb shell appops set --uid $FW MANAGE_EXTERNAL_STORAGE allow; adb shell appops set --uid $PKG MANAGE_EXTERNAL_STORAGE allow
+  adb shell appops set --uid $FW MANAGE_EXTERNAL_STORAGE allow
   adb shell input keyevent HOME; sleep 2
   adb shell am start -n $PKG/.MainActivity --es open pin; sleep 3
   adb shell uiautomator dump /sdcard/pin.xml >/dev/null 2>&1; adb pull /sdcard/pin.xml pin.xml >/dev/null 2>&1

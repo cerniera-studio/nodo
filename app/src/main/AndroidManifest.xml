@@ -7,11 +7,6 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- The widget's glass finishes (Vetro, Cristallo), as in Fold Widgets: since Android 13 the
-         wallpaper image is only readable with all-files access. Asked for in settings, never assumed -->
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
-        tools:ignore="ScopedStorage" />
-
     <!-- Fluido: knots that wait for home. Nodo knows home by its Wi-Fi, and Android shows a Wi-Fi
          network's name only to apps with location permission: asked for when home is set -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -42,6 +37,9 @@
     <application
         android:name=".NodoApp"
         android:allowBackup="true"
+        android:dataExtractionRules="@xml/backup"
+        android:enableOnBackInvokedCallback="true"
+        android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -65,19 +63,16 @@
         <!-- Tenuta: an ignored Firm or Tight knot coming back -->
         <receiver android:name=".ReturnReceiver" android:exported="false" />
 
-        <!-- Fluido: moments that untie knots (Wi-Fi reaching home; Fold Taskbar saying an app opened) -->
-        <receiver android:name=".CueReceiver" android:exported="true">
-            <intent-filter><action android:name="com.cerniera.nodo.CUE" /></intent-filter>
-        </receiver>
-        <!-- Which apps knots are waiting for (packages only, never the words), for Fold Taskbar -->
+        <!-- Fluido: Wi-Fi connecting, which may be home's. Nodo's own, sent by a pending intent -->
+        <receiver android:name=".WifiReceiver" android:exported="false" />
+        <!-- Which apps knots wait for, and the knot that matters most, for the family's apps -->
         <provider
             android:name=".CueProvider"
             android:authorities="com.cerniera.nodo.cues"
             android:exported="true">
-            <!-- The next knot carries words: read by the family only, checked by
-                 the caller's package in CueProvider (27 Nov 2026). A permission of Nodo's own was
-                 granted only to apps installed after Nodo, so Fold Widgets installed first never
-                 saw a knot (the widget audit found it). -->
+            <!-- Read by the family only, checked in CueProvider by the caller's signing certificate.
+                 A permission of Nodo's own was granted only to apps installed after Nodo, so Fold
+                 Widgets installed first never saw a knot (the widget audit found it). -->
         </provider>
         <receiver android:name=".ActionReceiver" android:exported="false" />
         <!-- The thread on the home screen -->
@@ -105,11 +100,5 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
-        <!-- Cornice (24 Dec 2026): where this app's widget put its words, for Collaudo's walk of the home screens.
-             Answered to Collaudo alone, known by its signing certificate (checked in the provider) -->
-        <provider
-            android:name="com.cerniera.kit.CorniceProvider"
-            android:authorities="${applicationId}.cornice"
-            android:exported="true" />
     </application>
 </manifest>

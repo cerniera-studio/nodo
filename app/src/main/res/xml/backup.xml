@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What a backup or a move to a new phone carries (Android 12+): the knots and settings (nodo).
+     What Nodo knows of home, its Wi-Fi's name among it (place), goes only straight from phone to
+     phone, never to the cloud. Crash reports and test files stay behind. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <include domain="sharedpref" path="nodo.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="nodo.xml" />
+        <include domain="sharedpref" path="place.xml" />
+    </device-transfer>
+</data-extraction-rules>

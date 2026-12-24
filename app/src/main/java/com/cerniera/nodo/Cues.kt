@@ -34,9 +34,38 @@ import android.net.wifi.WifiManager
  * thread, an ordinary knot again.
  */
 object Cues {
-    const val ACTION = "com.cerniera.nodo.CUE"
     private const val WIFI = "com.cerniera.nodo.WIFI"
-    private fun prefs(c: Context) = Store.store(c)
+    private val HERS = listOf("home_wifi", "wifi_note", "home_seen", "home_known", "home_away")
+
+    /**
+     * What Nodo knows of home, in a file of its own so a backup to the cloud can leave it behind
+     * (res/xml/backup.xml). Until 24 Dec 2026 it lay among the knots: moved out once.
+     */
+    private fun prefs(c: Context): android.content.SharedPreferences {
+        val place = c.getSharedPreferences("place", Context.MODE_PRIVATE)
+        if (!place.contains("moved")) synchronized(this) {
+            if (!place.contains("moved")) {
+                val old = Store.store(c); val all = old.all
+                val e = place.edit(); val gone = old.edit()
+                HERS.forEach { k ->
+                    when (val v = all[k]) {
+                        is String -> e.putString(k, v)
+                        is Long -> e.putLong(k, v)
+                        is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+                    }
+                    gone.remove(k)
+                }
+                if (e.putBoolean("moved", true).commit()) gone.apply()
+            }
+        }
+        return place
+    }
+
+    /** Fold Taskbar: the only app that can tell Nodo when another opens. */
+    private const val TELLER = "com.fergusonconsultancy.foldtaskbar"
+
+    /** Whether anything on this phone can say when an app opens. Without it, a knot tied to one would wait for ever. */
+    fun hearsApps(c: Context) = runCatching { c.packageManager.getPackageInfo(TELLER, 0) }.isSuccess
 
     private var known: List<Pair<String, String>> = emptyList()
     private var knownAt = 0L
@@ -55,6 +84,8 @@ object Cues {
 
     /** An installed app whose name matches what was typed: exact first, then the start of a name. */
     fun findApp(c: Context, name: String): Pair<String, String>? = runCatching {
+        // Google Play's Nodo may be the only Cerniera app on the phone: the words then stay as written
+        if (!hearsApps(c)) return null
         val apps = apps(c)
         val n = name.trim().lowercase()
         apps.firstOrNull { it.second.lowercase() == n }
@@ -165,7 +196,10 @@ object Cues {
      */
     fun watch(c: Context) {
         val cm = c.getSystemService(ConnectivityManager::class.java) ?: return
-        val pi = PendingIntent.getBroadcast(c, 77, Intent(c, CueReceiver::class.java).setAction(WIFI), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+        // The ask made before 24 Dec 2026, addressed to a receiver that is gone from Play's version
+        PendingIntent.getBroadcast(c, 77, Intent(WIFI).setClassName(c, "com.cerniera.nodo.CueReceiver"), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_MUTABLE)
+            ?.let { old -> runCatching { cm.unregisterNetworkCallback(old) }; old.cancel() }
+        val pi = PendingIntent.getBroadcast(c, 77, Intent(c, WifiReceiver::class.java).setAction(WIFI), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
         runCatching { cm.unregisterNetworkCallback(pi) }
         val waiting = Store.load(c).any { it.done == null && it.cue == Knot.HOME }
         if (homeNetwork(c) == null || !waiting) return
@@ -189,43 +223,51 @@ object Cues {
     }
 }
 
-/**
- * Moments from outside: Wi-Fi connecting (from [Cues.watch]), and the family's apps saying an app
- * has opened: `am broadcast -a com.cerniera.nodo.CUE -p com.cerniera.nodo --es app <package>`.
- * Any app may send it; the worst it can do is bring a knot forward early.
- */
-class CueReceiver : BroadcastReceiver() {
+/** Wi-Fi connected, from [Cues.watch]. Private to Nodo: no other app can send it. */
+class WifiReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val pending = goAsync()
         Thread {
-            try {
-                when {
-                    i.action == "com.cerniera.nodo.WIFI" -> Cues.wifiChanged(c)
-                    i.getStringExtra("app") != null -> Cues.fire(c, "app:" + i.getStringExtra("app"))
-                    i.getStringExtra("place") == Knot.HOME -> Cues.fire(c, Knot.HOME)
-                }
-                Store.outside()
-            } finally { pending.finish() }
+            try { Cues.wifiChanged(c); Store.outside() } finally { pending.finish() }
         }.start()
     }
 }
 
 /**
- * `content://com.cerniera.nodo.cues/apps`: one row (`package`) per app a knot is waiting for. Read
- * by Fold Taskbar, so it tells Nodo only about apps that matter. Nothing else is shared: no words.
+ * What Nodo shares, and only with the family's apps, known by their signing certificates (24 Dec
+ * 2026; until then by name, and the list of apps with anyone):
+ *  - `/apps`: one row (`package`) per app a knot is waiting for, never the words. Read by Fold
+ *    Taskbar, so it tells Nodo only about apps that matter.
+ *  - `/next`: the knot that matters most, for Momento (Fold Widgets) and Diurno (Sveglia).
+ *  - the call `front`, with a package: Fold Taskbar saying that app has opened.
  */
 class CueProvider : ContentProvider() {
     override fun onCreate() = true
+
+    private fun kin() {
+        val c = context ?: throw SecurityException("Nodo isn't ready")
+        if (!com.cerniera.kit.Family.isKin(c, callingPackage, android.os.Binder.getCallingUid())) throw SecurityException("Nodo's knots are shared with Cerniera's apps only")
+    }
+
     override fun query(uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, sort: String?): Cursor {
-        // Words only for the family, whatever order the apps were installed in (27 Nov 2026)
-        if (uri.lastPathSegment == "next") {
-            if (!com.cerniera.kit.FamilyRules.isFamily(callingPackage)) throw SecurityException("Nodo's knots are shared with Cerniera's apps only")
-            return next()
-        }
+        kin()
+        if (uri.lastPathSegment == "next") return next()
         val out = MatrixCursor(arrayOf("package"))
         context?.let { c -> Cues.waitingApps(c).forEach { out.addRow(arrayOf(it)) }; out.setNotificationUri(c.contentResolver, URI) }
         return out
     }
+
+    /** Anything but null tells Fold Taskbar it was heard. */
+    override fun call(method: String, arg: String?, extras: android.os.Bundle?): android.os.Bundle? {
+        if (method != "front" || arg == null) return null
+        kin()
+        val c = context ?: return null
+        // From here on as Nodo itself: the notification and the widget are its own
+        val who = android.os.Binder.clearCallingIdentity()
+        try { if (Cues.fire(c, "app:$arg") > 0) Store.outside() } finally { android.os.Binder.restoreCallingIdentity(who) }
+        return android.os.Bundle()
+    }
+
     override fun getType(uri: Uri) = "vnd.android.cursor.dir/vnd.cerniera.cue"
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, args: Array<out String>?) = 0
@@ -234,8 +276,7 @@ class CueProvider : ContentProvider() {
     /**
      * The knot that matters most now, for Momento's notes in Fold Widgets (22 Nov 2026): the
      * earliest late knot, else the next one due within two hours, else none. Its words leave Nodo
-     * only here, and only to apps holding com.cerniera.nodo.permission.NEXT (the manifest's
-     * path-permission), which only the family's apps ask for.
+     * only here ([kin]).
      */
     private fun next(): Cursor {
         val out = MatrixCursor(arrayOf("id", "text", "due", "late", "weight", "late_count"))

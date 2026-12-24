@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Google Play's version is built without. Merged over src/main's manifest in the version
+     Officina installs; .github/play-gate.sh fails the build if either reaches Play. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The emulator's walk sends moments here. DUMP: only the adb shell holds it -->
+        <receiver
+            android:name=".CueReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter><action android:name="com.cerniera.nodo.CUE" /></intent-filter>
+        </receiver>
+        <!-- Cornice (24 Dec 2026): where this app's widget put its words, for Collaudo's walk of the home screens.
+             Answered to Collaudo alone, known by its signing certificate (checked in the provider) -->
+        <provider
+            android:name="com.cerniera.kit.CorniceProvider"
+            android:authorities="${applicationId}.cornice"
+            android:exported="true" />
+    </application>
+</manifest>
