@@ -81,7 +81,7 @@ done
 # The family's size matrix (Kit Grammar, 22 Nov 2026), empty and with the examples, and the picker's preview
 for seed in none examples; do
   adb shell am force-stop $PKG; adb shell am start -W -n $PKG/.MainActivity --es seed $seed --es matrix $seed >/dev/null; sleep 4
-  for sz in 192x164 255x164 255x267 255x361 128x267 177x226 177x300 177x480 385x226 385x480 560x300 300x120 110x110; do
+  for sz in 192x164 255x164 255x267 255x361 128x267 177x226 177x300 177x480 385x226 385x480 560x300 300x120 110x110 72x360 96x380 130x420 72x200 340x170 248x184 260x260 430x536; do
     adb exec-out run-as $PKG cat files/matrix-$seed-$sz.png > "shot-matrix-$seed-$sz.png" 2>/dev/null
   done
 done

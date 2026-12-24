@@ -82,7 +82,7 @@ class NodoWidget : AppWidgetProvider() {
             if (listed.isNotEmpty()) return listed.distinctBy { "${it.width.toInt()}x${it.height.toInt()}" }.take(4)
             val pw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH); val ph = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
             val lw = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH); val lh = o.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-            return listOf(SizeF(pw.coerceAtLeast(110).toFloat(), ph.coerceAtLeast(110).toFloat()), SizeF(lw.coerceAtLeast(110).toFloat(), lh.coerceAtLeast(110).toFloat())).distinct()
+            return listOf(SizeF(pw.coerceAtLeast(60).toFloat(), ph.coerceAtLeast(60).toFloat()), SizeF(lw.coerceAtLeast(60).toFloat(), lh.coerceAtLeast(60).toFloat())).distinct()
         }
 
         private fun draw(c: Context, m: AppWidgetManager, id: Int) {
@@ -162,6 +162,12 @@ class NodoWidget : AppWidgetProvider() {
 /** Paints one picture of the widget at a size in dp. */
 object Painter {
     /** The tones a picture's marks take, read from its finish over its ground. */
+    /** A thread's frayed end, hanging from ([x], [y]). */
+    private fun fray(cv: Canvas, x: Float, y: Float, st: Paint, col: Int) {
+        st.color = col; st.strokeWidth = 0.9f; st.pathEffect = null
+        for (sgn in -1..1) cv.drawPath(Path().apply { moveTo(x, y); quadTo(x + sgn * 1.5f, y + 5f, x + sgn * 3.8f, y + 9f) }, st)
+    }
+
     private class Tones(val ink: Int, val glow: Int, val late: Int)
 
     class Picture(val bitmap: Bitmap, val done: RectF?, val focus: Knot?, val spoken: String)
@@ -171,7 +177,9 @@ object Painter {
     /** When, for a picture that may sit unchanged for a while: clock times rather than "in 40 min". */
     fun whenLine(k: Knot, now: Long, z: ZoneId = ZoneId.systemDefault()): String {
         if (k.late(now)) return "Overdue · " + (if (Words.dayStart(k.due, z) == Words.dayStart(now, z)) "was " + Words.hm(k.due, z) else "since " + Words.dayName(k.due, z))
-        return if (Words.dayStart(k.due, z) == Words.dayStart(now, z)) "Today " + Words.hm(k.due, z) else Words.whenLine(k, now, z)
+        return if (Words.dayStart(k.due, z) == Words.dayStart(now, z)) "Today " + Words.hm(k.due, z)
+            // Within the hour but past midnight: the day and the time still, never "In 40 min" on a picture that stands (24 Dec 2026)
+            else if (k.due - now < HOUR) "Tomorrow " + Words.hm(k.due, z) else Words.whenLine(k, now, z)
     }
 
     fun draw(c: Context, w: Float, h: Float, density: Float, finish: Finish, ground: Ground, knots: List<Knot>, now: Long, radius: Float = 24f): Picture {
@@ -234,17 +242,114 @@ object Painter {
         val k = Grammar.scale(w, h)
         val pad = Grammar.inset(w, h, k)
 
+        if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.TALL_SLIVER) {
+            // ---- One column (24 Dec 2026, the family's standard): the cover on its side ----------------
+            // The thread down the left edge, a knot to each thing on it, its time above its words; Done, the
+            // full width of the column, at the foot. Nothing stands beside anything but its own knot.
+            val S = com.cerniera.kit.Sliver
+            val cx = w / 2; val iw = w - 2 * pad
+            val lp = Grammar.paint(c, 10f, muted, 600, 0.14f)
+            S.centred(cv, "NODO", cx + 0.7f, pad + Grammar.cap(lp), lp)
+            var y = pad + Grammar.cap(lp) + 10f
+            S.rule(cv, surface, pad, y); y += 12f
+            if (focus == null) {
+                val (tp, l) = S.set(c, "Nothing on the thread", ink, iw, 4, listOf(14f, 13f, 12.5f, 12f, 11.5f, 11f), 600)
+                val lead = tp.textSize * 1.25f; val top = h - pad - l.size * lead
+                l.forEachIndexed { i, t -> S.centred(cv, t, cx, top + i * lead + Grammar.cap(tp), tp) }
+                // The loose thread hangs from the label to the words
+                st.strokeWidth = 1.5f; st.color = a(ink, 0.55f); st.pathEffect = null
+                val end = top - 26f
+                if (end > y + 20f) { cv.drawPath(Path().apply { moveTo(cx, y); cubicTo(cx + 5f, y + (end - y) * .35f, cx - 5f, y + (end - y) * .65f, cx, end) }, st); fray(cv, cx, end, st, a(ink, 0.45f)) }
+                return Picture(bmp, null, null, "Nodo. Nothing on the thread. Tap to tie a knot.")
+            }
+            val pill = RectF(pad, h - pad - 28f, w - pad, h - pad).let { if (it.width() > 84f) RectF(cx - 42f, it.top, cx + 42f, it.bottom) else it }
+            p.color = f.glow; p.shader = null; cv.drawRoundRect(pill, 14f, 14f, p)
+            text("Done", pill.centerX(), pill.centerY() + 4.4f, 12.5f, onGlow, sans6, Paint.Align.CENTER)
+            val tx = pad + (if (w < 90f) 2.5f else 4.5f); val lx = tx + (if (w < 90f) 9f else 10f); val tw = w - (if (w < 90f) 6f else pad) - lx
+            val bottom = pill.top - 12f
+            val z = ZoneId.systemDefault()
+            class Bead(val k: Knot, val time: String, val timeP: android.text.TextPaint, val wordsP: android.text.TextPaint, val lines: List<String>) {
+                val lead = wordsP.textSize * 1.2f
+                val height = Grammar.cap(timeP) + 6f + (lines.size - 1) * lead + Grammar.cap(wordsP)
+            }
+            val beads = ArrayList<Bead>(); var used = 0f; val list = late + ahead
+            for (kk in list) {
+                val hm = Words.hm(kk.due, z); val day = Words.dayName(kk.due, z); val short = day.take(3)
+                val says = when {
+                    kk.late(now) -> if (Words.dayStart(kk.due) == Words.dayStart(now)) listOf("Late · $hm", "Late") else listOf("Late · $short", "Late")
+                    Words.dayStart(kk.due) == Words.dayStart(now) -> listOf("Today $hm", hm)
+                    else -> listOf("$short $hm", short)
+                }
+                val col = if (kk.late(now)) f.late else f.glow
+                val (says0, tp) = says.firstNotNullOfOrNull { v -> S.line(c, v, col, tw, listOf(11f, 10.5f, 10f), 600)?.let { v to it } } ?: (says.last() to Grammar.paint(c, 10f, col, 600))
+                val isFocus = kk === focus
+                val (wp, lines) = S.set(c, kk.text, ink, tw, 4, listOf(13f, 12.5f, 12f, 11.5f, 11f, 10.5f, 10f, 9.5f, 9f), if (isFocus) 600 else 500)
+                val bead = Bead(kk, says0, tp, wp, lines)
+                if (beads.isNotEmpty() && used + bead.height > bottom - y) break
+                beads += bead; used += bead.height + 15f
+            }
+            val rest = list.size - beads.size
+            val spare = bottom - y - (used - 15f)
+            val gap = 15f + if (beads.size > 1) (spare / (beads.size - 1)).coerceIn(0f, 18f) else 0f
+            // The thread behind its knots, to its frayed end
+            val threadEnd = if (rest > 0) bottom else minOf(bottom, y + (used - 15f) + (gap - 15f) * (beads.size - 1) + 4f)
+            st.color = a(ink, 0.5f); st.strokeWidth = 1.2f; st.pathEffect = null
+            cv.drawLine(tx, y - 4f, tx, threadEnd - 8f, st); fray(cv, tx, threadEnd - 8f, st, a(ink, 0.45f))
+            for (b in beads) {
+                val isFocus = b.k === focus
+                knot(tx, y + Grammar.cap(b.timeP) / 2, 2.6f + b.k.weight * 0.7f, if (b.k.late(now)) f.late else if (isFocus) f.glow else ink, isFocus, b.k.weight == 3, true)
+                p.textAlign = Paint.Align.LEFT
+                cv.drawText(Grammar.fit(b.time, b.timeP, tw), lx, y + Grammar.cap(b.timeP), b.timeP)
+                val base = y + Grammar.cap(b.timeP) + 6f + Grammar.cap(b.wordsP)
+                b.lines.forEachIndexed { i, l -> cv.drawText(l, lx, base + i * b.lead, b.wordsP) }
+                y += b.height + gap
+            }
+            val spoken = "Nodo. " + (if (late.isNotEmpty()) "${late.size} overdue. " else "") + "${focus.text}, ${whenLine(focus, now)}."
+            return Picture(bmp, pill, focus, spoken)
+        }
+
+        /** When, in the fewest words that place it: "Late · 21:43", "Today 18:00", "Fri 12:30", "3 Jan". */
+        fun shortWhen(kk: Knot): String {
+            val z = ZoneId.systemDefault(); val hm = Words.hm(kk.due, z); val today = Words.dayStart(now, z); val day = Words.dayStart(kk.due, z)
+            return when {
+                kk.late(now) -> if (day == today) "Late · $hm" else "Late · " + Words.dayName(kk.due, z).take(3)
+                day == today -> "Today $hm"
+                kk.due - now < 6 * DAY -> Words.dayName(kk.due, z).take(3) + " $hm"
+                else -> Words.dateLine(kk.due, z).split(" ").let { "${it[1]} ${it[2].take(3)}" }
+            }
+        }
+
+        if (com.cerniera.kit.SizeClass.of(w, h) == com.cerniera.kit.SizeClass.MICRO && focus != null) {
+            // ---- The smallest square (24 Dec 2026) -----------------------------------------------------
+            // One knot: when, what, and Done across the foot. The name and the thread had been squeezed in
+            // as well, with Done over the name and the last line past the edge.
+            val S = com.cerniera.kit.Sliver
+            val iw = w - 2 * pad; val isLate = focus.late(now)
+            val pill = RectF(pad, h - pad - (if (h < 100f) 24f else 27f), w - pad, h - pad)
+            p.color = f.glow; p.shader = null; cv.drawRoundRect(pill, pill.height() / 2, pill.height() / 2, p)
+            text("Done", pill.centerX(), pill.centerY() + 4.4f, 12.5f, onGlow, sans6, Paint.Align.CENTER)
+            knot(pad + 5f, pad + 4.2f, 3.4f, if (isLate) f.late else f.glow, false, false, true)
+            val tp = S.line(c, shortWhen(focus), if (isLate) f.late else f.glow, iw - 14f, listOf(12f, 11.5f, 11f, 10.5f, 10f, 9.5f), 600) ?: Grammar.paint(c, 9.5f, if (isLate) f.late else f.glow, 600)
+            cv.drawText(shortWhen(focus), pad + 14f, pad + 4.2f + Grammar.cap(tp) / 2, tp)
+            val top = pad + 16f; val room = pill.top - 9f - top
+            val sizes = listOf(16f, 15f, 14f, 13.5f, 13f, 12.5f, 12f, 11.5f, 11f, 10.5f)
+            val size = sizes.firstOrNull { z -> Grammar.fitsWhole(focus.text, Grammar.paint(c, z, 0, 600), iw, ((room + z * .3f) / (z * 1.18f)).toInt().coerceIn(1, 4)) } ?: sizes.last()
+            val (wp, l) = S.set(c, focus.text, ink, iw, ((room + size * .3f) / (size * 1.18f)).toInt().coerceIn(1, 4), listOf(size), 600)
+            val lead = size * 1.18f; val block = (l.size - 1) * lead + Grammar.cap(wp)
+            val y = top + ((room - block) / 2).coerceAtLeast(0f) + Grammar.cap(wp)
+            l.forEachIndexed { i, t -> cv.drawText(t, pad, y + i * lead, wp) }
+            return Picture(bmp, pill, focus, "Nodo. " + (if (late.isNotEmpty()) "${late.size} overdue. " else "") + "${focus.text}, ${whenLine(focus, now)}.")
+        }
+
         // Heading: the name as a label, and what's waiting (the capitals' top at the inset, as the grammar sets every label)
         val headY = pad + 11f * k * 0.72f
         text("NODO", pad, headY, 11f * k, muted, sans6, track = 0.14f)
         val summary = when {
-            late.isNotEmpty() && !small -> "${late.size} overdue"
-            todayCount > 0 && !small -> "$todayCount today"
+            late.isNotEmpty() && w >= 170f -> "${late.size} overdue"
+            todayCount > 0 && w >= 170f -> "$todayCount today"
             else -> ""
         }
-        // Narrow and not tall: Done takes the top corner, so the knot's words get the whole width
-        val compact = !tall && w < 200f
-        if (summary.isNotEmpty() && !compact) text(summary, w - pad, headY, 12.5f * k, if (late.isNotEmpty()) f.late else muted, sans5, Paint.Align.RIGHT)
+        if (summary.isNotEmpty()) text(summary, w - pad, headY, 12.5f * k, if (late.isNotEmpty()) f.late else muted, sans5, Paint.Align.RIGHT)
 
         var doneRect: RectF? = null
         fun pillWidth(): Float { p.typeface = sans6; p.textSize = 13f * k; return p.measureText("Done") + 26f * k }
@@ -260,6 +365,30 @@ object Painter {
             for (sgn in -1..1) { val path = Path(); path.moveTo(x, y)
                 if (vertical) path.quadTo(x + sgn * 2f * k, y + 6f * k, x + sgn * 5f * k, y + 11f * k) else path.quadTo(x + 6f * k, y + sgn * 2f * k, x + 11f * k, y + sgn * 5f * k + 3f * k)
                 cv.drawPath(path, st) }
+        }
+        /**
+         * What comes after, as rows (24 Dec 2026): when, then the words, whole, a hairline above each. Names had
+         * floated over and under the thread, cut to a width, with the line to one knot drawn through another's
+         * words. They fill [top] to [bottom] evenly, in [cols] columns.
+         */
+        fun rows(list: List<Knot>, top: Float, bottom: Float, z: Float, cols: Int) {
+            val lines = (list.size + cols - 1) / cols; if (lines == 0) return
+            val between = 28f * z
+            // The same air above and below every row's words, the last row's words standing on the foot
+            val capH = 14f * z * 0.7f; val air = (bottom - top - lines * capH) / (2 * lines - 1); val pitch = capH + 2 * air
+            val cw = (w - 2 * pad - (cols - 1) * between) / cols
+            val wp = Grammar.paint(c, 12.5f * z, f.glow, 600)
+            val whens = list.map { shortWhen(it) }
+            val tw = whens.maxOf { wp.measureText(it) } + 12f * z
+            list.forEachIndexed { i, kk ->
+                val x = pad + (i / lines) * (cw + between); val y0 = top + (i % lines) * pitch
+                p.shader = null; p.color = (ink and 0x00FFFFFF) or 0x1F000000; cv.drawRect(x, y0, x + cw, y0 + 0.75f, p)
+                val np = com.cerniera.kit.Sliver.line(c, kk.text, ink, cw - tw, listOf(14f, 13.5f, 13f, 12.5f, 12f, 11.5f).map { it * z }, 500) ?: Grammar.paint(c, 11.5f * z, ink, 500)
+                val base = y0 + air + capH
+                wp.color = if (kk.late(now)) f.late else f.glow
+                cv.drawText(whens[i], x, base, wp)
+                (Grammar.words(kk.text, np, cw - tw) ?: Grammar.fit(kk.text, np, cw - tw)).let { cv.drawText(it, x + tw, base, np) }
+            }
         }
         fun r(kk: Knot) = (3.6f + kk.weight * 1.3f) * k
         fun half(kk: Knot) = r(kk) * (if (kk.weight == 3) 3.05f else 2.1f)
@@ -330,15 +459,20 @@ object Painter {
             val others = (late.drop(1) + ahead).filter { it !== focus }
             val dayFmt = { i: Int, t: Long -> if (i == 1) "Tomorrow" else Words.dayName(t) + " " + java.time.Instant.ofEpochMilli(t).atZone(zone).dayOfMonth }
             if (!tall) {
-                // The thread across the lower part, the week named under it, the other knots named below
+                // The thread across the middle, the week named under it, and what comes after in rows to the foot
                 val nowX = pad + (w - 2 * pad) * 0.1f
                 val endX = w - pad - 12f * K
                 val s = (endX - 10f * K - nowX) / ln(1f + 168f)
                 fun xFor(t: Long): Float { val hrs = (t - now) / HOUR.toFloat(); return if (hrs >= 0) nowX + s * ln(1f + hrs) else nowX - s * ln(1f - hrs) }
-                val tierH = 38f * K
-                val room = h - pad - heroBottom
-                val tiers = ((room - 110f * K) / tierH).toInt().coerceIn(0, 2)
-                val ty = (heroBottom + (room - 50f * K - tiers * tierH) * 0.45f + 30f * K).coerceIn(heroBottom + 34f * K, h - pad - 44f * K - tiers * tierH)
+                val cols = if (w >= 480f && h < 400f) 2 else 1
+                val foot = h - pad
+                val zone0 = 46f * K; val zone1 = 42f * K          // the thread's own height above and below it
+                val roomRows = foot - heroBottom - zone0 - zone1
+                val nRows = min(others.size, max(0, (roomRows / (25f * K)).toInt()) * cols)
+                val nLines = (nRows + cols - 1) / cols
+                val pitch = if (nLines == 0) 0f else min(36f * K, roomRows / nLines)
+                val spare = (roomRows - nLines * pitch).coerceAtLeast(0f)
+                val ty = heroBottom + zone0 + spare * 0.5f
                 st.color = a(ink, 0.5f); st.strokeWidth = 1.4f * K; st.pathEffect = null; cv.drawLine(pad - 2f, ty, endX, ty, st)
                 st.pathEffect = DashPathEffect(floatArrayOf(2f * K, 6f * K), 0f); st.color = a(f.glow, 0.45f); cv.drawLine(pad - 2f, ty, endX, ty, st); st.pathEffect = null
                 fray(endX, ty, false)
@@ -362,20 +496,7 @@ object Painter {
                 for (kk in ahead) { val x = max(xFor(kk.due), last + lastHalf + hh(kk) + 5f * K); if (x + hh(kk) > endX + 2f) { coiled++; continue }; last = x; lastHalf = hh(kk); spots += HeroSpot(kk, x) }
                 spots.forEachIndexed { i, sp -> knot(sp.x, ty, rr(sp.kk), bodyOf(sp.kk), sp.kk === focus || (i == 0 && sp.kk.late(now)), sp.kk.weight == 3, false) }
                 if (coiled > 0) text("+$coiled", endX - 4f * K, ty - 11f * K, 11f * K, muted, sans5, Paint.Align.CENTER)
-                if (tiers > 0) {
-                    val labelW = min(170f * K, (w - 2 * pad) / 3.2f)
-                    val rightEdge = FloatArray(tiers) { -1e9f }; var t = 0
-                    for (sp in spots) {
-                        if (sp.kk === focus) continue
-                        val cx = sp.x.coerceIn(pad + labelW / 2, w - pad - labelW / 2)
-                        val tier = (0 until tiers).map { (t + it) % tiers }.firstOrNull { cx - labelW / 2 > rightEdge[it] + 10f * K } ?: continue
-                        t = tier + 1; rightEdge[tier] = cx + labelW / 2
-                        val base = ty + 56f * K + tier * tierH
-                        text(fit(sp.kk.text, 13.5f * K, sans5, labelW, 1).first(), cx, base, 13.5f * K, ink, sans5, Paint.Align.CENTER)
-                        text(whenLine(sp.kk, now), cx, base + 15f * K, 11.5f * K, if (sp.kk.late(now)) f.late else muted, sans5, Paint.Align.CENTER)
-                        p.color = a(f.glow, 0.3f); cv.drawRect(sp.x - 0.5f, ty + half(sp.kk) / 2 + 16f * K, sp.x + 0.5f, base - 14f * K, p)
-                    }
-                }
+                if (nRows > 0) rows(others.take(nRows), foot - nLines * pitch, foot, K, cols)
                 if (others.isEmpty()) text("Nothing else on the thread this week", w - pad, h - pad, 12.5f * K, muted, sans5, Paint.Align.RIGHT)
             } else {
                 // The thread down the rest, the days named to its left, the other knots to its right
@@ -433,17 +554,30 @@ object Painter {
                 last = x; lastHalf = half(kk); spots += Spot(kk, x)
             }
 
-            // How much room the words have: labels above the thread in tiers when the widget is tall enough
-            val tierH = 40f * k
-            val tiers = when { small -> 0; h >= 330f * k -> 2; h >= 230f * k -> 1; else -> 0 }
-            val textW = if (compact) w - 2 * pad else w - 2 * pad - pillWidth() - 12f * k
-            val focusLines = fit(focus.text, 14.5f * k, sans6, textW, if (h >= 200f * k || compact) 2 else 1)
-            val focusH = 26f * k + focusLines.size * 17.5f * k + 18f * k
-            val thenRoom = tiers == 0 && !small
-            val blockTop = (if (tiers > 0) tiers * tierH + 6f * k else 0f) + 22f * k   // above the thread: labels, then NOW
-            val blockBottom = focusH + (if (thenRoom) 20f * k else 0f)
-            val top = headY + 14f * k; val bottom = h - pad
-            val ty = if (small) headY + 26f else (top + (bottom - top - blockTop - blockBottom) / 2 + blockTop).coerceAtLeast(top + blockTop)
+            // From the foot up (24 Dec 2026): what comes after, in rows; the knot in focus, its words as large as
+            // they stand whole, Done beside them; and the thread in the room left between them and the name
+            val foot = h - pad; val low = h < 135f
+            val others = (late.drop(1) + ahead).filter { it !== focus }
+            val top = headY + (if (low) 4f else 8f) * k
+            val zone = (if (low) 24f else 40f) * k; val under = (if (low) 9f else 16f) * k
+            val textW = w - 2 * pad - pillWidth() - 14f * k
+            val most = if (low) 1 else 2
+            val sizes = (if (h >= 230f) listOf(20f, 19f, 18f) else emptyList()) + listOf(17f, 16f, 15f, 14.5f, 14f, 13.5f, 13f, 12.5f, 12f)
+            fun blockH(z: Float, n: Int) = z * k * (0.72f + (n - 1) * 1.2f) + 8f * k + 12.5f * k * 0.72f
+            val rowH = 24f * k; val rowGap = 13f * k
+            fun left(z: Float, n: Int) = foot - top - zone - under - blockH(z, n)
+            fun linesAt(z: Float) = com.cerniera.kit.Sliver.set(c, focus.text, ink, textW, most, listOf(z * k), 600).second.size
+            val whole = sizes.filter { Grammar.fitsWhole(focus.text, Grammar.paint(c, it * k, 0, 600), textW, most) && left(it, linesAt(it)) >= 0f }
+            val need = if (others.isEmpty() || low) 0f else rowGap + rowH
+            val size = whole.firstOrNull { left(it, linesAt(it)) >= need } ?: whole.firstOrNull() ?: 12f
+            val (focusP, focusLines) = com.cerniera.kit.Sliver.set(c, focus.text, ink, textW, most, listOf(size * k), 600)
+            val room = left(size, focusLines.size)
+            val nRows = if (low) 0 else min(others.size, ((room - rowGap) / rowH).toInt().coerceAtLeast(0))
+            val pitch = if (nRows == 0) 0f else min(33f * k, (room - rowGap) / nRows)
+            val spare = (room - (if (nRows > 0) rowGap + nRows * pitch else 0f)).coerceAtLeast(0f)
+            val blockBottom = foot - (if (nRows > 0) rowGap + nRows * pitch else 0f)
+            val blockTop = blockBottom - blockH(size, focusLines.size)
+            val ty = top + (if (low) 15f else 29f) * k + spare * 0.55f
 
             st.color = a(ink, 0.5f); st.strokeWidth = 1.3f * k; cv.drawLine(pad - 2f, ty, endX, ty, st)
             st.pathEffect = DashPathEffect(floatArrayOf(2f * k, 6f * k), 0f); st.color = a(f.glow, 0.45f); cv.drawLine(pad - 2f, ty, endX, ty, st); st.pathEffect = null
@@ -451,47 +585,23 @@ object Painter {
             p.color = a(ink, 0.22f)
             for (m in midnights(14)) { val x = xFor(m); if (x < endX - 6f * k) cv.drawRect(x - 0.5f, ty + 7f * k, x + 0.5f, ty + 13f * k, p) }
             p.color = a(f.glow, 0.6f); cv.drawRect(nowX - 0.5f, ty - 13f * k, nowX + 0.5f, ty + 13f * k, p)
-            if (!small) text("NOW", nowX, ty - 17f * k, 9.5f * k, a(f.glow, 0.85f), sans6, Paint.Align.CENTER, 0.14f)
+            if (!low) text("NOW", nowX, ty - 17f * k, 9.5f * k, a(f.glow, 0.85f), sans6, Paint.Align.CENTER, 0.14f)
             knots.filter { it.done != null && Words.dayStart(it.done!!) == Words.dayStart(now) }.forEach { kk ->
                 val x = min(max(xFor(kk.done!!), pad + 4f), nowX - 3f * (3.2f + kk.weight) * k); knot(x, ty, (3.2f + kk.weight) * k, faint, false, kk.weight == 3, false)
             }
             spots.forEachIndexed { i, sp -> knot(sp.x, ty, r(sp.kk), bodyOf(sp.kk), sp.kk === focus || (i == 0 && sp.kk.late(now)), sp.kk.weight == 3, false) }
             if (coiled > 0 && !small) text("+$coiled", endX - 4f * k, ty - 10f * k, 10.5f * k, muted, sans5, Paint.Align.CENTER)
 
-            // The other knots named above the thread, alternating tiers, each kept clear of its neighbour
-            if (tiers > 0) {
-                val labelW = min(170f * k, (w - 2 * pad) / 2.6f)
-                val rightEdge = FloatArray(tiers) { -1e9f }
-                var t = 0
-                for (sp in spots) {
-                    if (sp.kk === focus) continue
-                    val cx = sp.x.coerceIn(pad + labelW / 2, w - pad - labelW / 2)
-                    val tier = (0 until tiers).map { (t + it) % tiers }.firstOrNull { cx - labelW / 2 > rightEdge[it] + 10f * k } ?: continue
-                    t = tier + 1
-                    rightEdge[tier] = cx + labelW / 2
-                    val base = ty - 30f * k - tier * tierH
-                    val line = fit(sp.kk.text, 13f * k, sans5, labelW, 1).first()
-                    text(line, cx, base - 14f * k, 13f * k, ink, sans5, Paint.Align.CENTER)
-                    text(whenLine(sp.kk, now), cx, base, 11.5f * k, if (sp.kk.late(now)) f.late else muted, sans5, Paint.Align.CENTER)
-                    p.color = a(f.glow, 0.3f); cv.drawRect(sp.x - 0.5f, base + 5f * k, sp.x + 0.5f, ty - half(sp.kk) / 2 - 3f * k, p)
-                }
-            }
-
             // The knot in focus: its words, when, and Done
-            val pill = if (compact) donePill(w - pad, headY - 4f * k) else donePill(w - pad, ty + (if (small) 30f else 40f) * k)
-            doneRect = pill
-            var y = if (compact) ty + 30f * k else pill.top + 4f * k + 11f * k
-            focusLines.forEach { l -> text(l, pad, y, 14.5f * k, ink, sans6); y += 17.5f * k }
-            // Kept clear of Done: on a small widget the line is shortened rather than run under it
-            text(fit(whenLine(focus, now), 12.5f * k, sans5, textW, 1).first(), pad, y + 2f * k, 12.5f * k, if (focus.late(now)) f.late else f.glow, sans5)
-            y += 18f * k
-            if (thenRoom) {
-                val then = (late.drop(1) + ahead).firstOrNull { it !== focus }
-                if (then != null && y + 16f * k < h - pad) {
-                    val line = fit("Then " + then.text + " · " + whenLine(then, now), 12.5f * k, sans5, w - 2 * pad, 1).first()
-                    text(line, pad, y + 14f * k, 12.5f * k, muted, sans5)
-                }
-            }
+            doneRect = donePill(w - pad, (blockTop + blockBottom) / 2)
+            var y = blockTop + size * k * 0.72f
+            p.textAlign = Paint.Align.LEFT
+            focusLines.forEach { l -> cv.drawText(l, pad, y, focusP); y += size * k * 1.2f }
+            val says = listOf(whenLine(focus, now), shortWhen(focus))
+            p.typeface = sans5; p.textSize = 12.5f * k
+            val say = says.firstOrNull { p.measureText(it) <= textW } ?: says.last()
+            text(say, pad, blockBottom, 12.5f * k, if (focus.late(now)) f.late else f.glow, sans5)
+            if (nRows > 0) rows(others.take(nRows), foot - nRows * pitch, foot, k, 1)
         } else {
             // ---- Tall: the thread down the left edge, knots placed by time as on the cover screen ----
             val tx = pad + 6f * k
@@ -515,7 +625,7 @@ object Painter {
                 val lines = fit(kk.text, size, if (isFocus) sans6 else sans5, textW, if (isFocus) 3 else 1)
                 val blockH = lines.size * (size + 3f * k) + 16f * k + (if (isFocus) 40f * k else 0f)
                 val want = if (kk.late(now)) cursor + 8f * k else max(yFor(kk.due), cursor + 8f * k)
-                if (want + blockH > endY + 4f * k) { text("+${list.size - i} later", lx, min(cursor + 14f * k, endY), 11.5f * k, muted, sans5); break }
+                if (want + blockH + (if (i < list.size - 1) 16f * k else 0f) > endY + 4f * k) { text("+${list.size - i} later", lx, min(cursor + 14f * k, endY), 11.5f * k, muted, sans5); break }
                 knot(tx, want, r(kk), bodyOf(kk), isFocus || kk.late(now), kk.weight == 3, true)
                 var ly = want + size * 0.35f
                 lines.forEach { l -> text(l, lx, ly, size, ink, if (isFocus) sans6 else sans5); ly += size + 3f * k }
