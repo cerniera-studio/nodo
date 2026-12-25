@@ -76,6 +76,9 @@ object Store {
     /** The widget's finish: Fold Widgets' ten, from the Kit. Vetro, as in Fold Widgets, until one is chosen. */
     fun widgetFinish(c: Context): com.cerniera.kit.Finish = runCatching { com.cerniera.kit.Finish.valueOf(prefs(c).getString("widgetFinish", null)!!) }.getOrDefault(com.cerniera.kit.Finish.VETRO)
     fun setWidgetFinish(c: Context, f: com.cerniera.kit.Finish) { prefs(c).edit().putString("widgetFinish", f.name).apply(); NodoWidget.refresh(c) }
+    /** Whether Android's question about notifications has been put, which it answers only so often. */
+    fun askedNotes(c: Context) = prefs(c).getBoolean("askedNotes", false)
+    fun setAskedNotes(c: Context) = prefs(c).edit().putBoolean("askedNotes", true).apply()
     fun seenHint(c: Context) = prefs(c).getBoolean("hint", false)
     fun setSeenHint(c: Context) = prefs(c).edit().putBoolean("hint", true).apply()
 

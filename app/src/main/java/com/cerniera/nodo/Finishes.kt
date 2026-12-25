@@ -23,8 +23,9 @@ import com.cerniera.kit.text
  * fine bands, so an adaptive finish shows both its faces and the glass shows how it treats detail.
  */
 object Finishes {
-    /** The tiles' ground: warm stone fading to a dark green, crossed by fine diagonal bands. */
-    fun stripes(): Bitmap = Bitmap.createBitmap(192, 160, Bitmap.Config.ARGB_8888).also {
+    /** The tiles' ground: warm stone fading to a dark green, crossed by fine diagonal bands. Drawn once. */
+    fun stripes(): Bitmap = bands
+    private val bands: Bitmap by lazy { Bitmap.createBitmap(192, 160, Bitmap.Config.ARGB_8888).also {
         val g = Canvas(it)
         g.drawRect(0f, 0f, 192f, 160f, Paint().apply {
             shader = LinearGradient(0f, 0f, 192f, 160f, intArrayOf(0xFFEDE6D8.toInt(), 0xFFC9B79A.toInt(), 0xFF2B3A2F.toInt(), 0xFF101613.toInt()),
@@ -34,7 +35,7 @@ object Finishes {
         val light = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f; color = 0x40FFFFFF }
         var x = -160f
         while (x < 192f) { g.drawLine(x, 160f, x + 160f, 0f, band); g.drawLine(x + 7f, 160f, x + 167f, 0f, light); x += 16f }
-    }
+    } }
 
     /** Three tiles to a row, the chosen one ringed in champagne. */
     fun grid(c: Context, chosen: Finish, picked: (Finish) -> Unit): LinearLayout {
@@ -58,8 +59,10 @@ object Finishes {
         var chosen = chosen
             set(v) { field = v; picture.invalidate(); name.setTextColor(if (v) Kit.CHAMPAGNE else Kit.MUTED) }
         private val picture = object : View(c) {
-            override fun onDraw(canvas: Canvas) {
-                val w = width.toFloat(); val h = height.toFloat(); if (w <= 0f) return
+            /** The finish over its ground, painted once for the size it is shown at. */
+            private var made: Bitmap? = null
+            private fun paint(w: Float, h: Float): Bitmap = Bitmap.createBitmap(w.toInt(), h.toInt(), Bitmap.Config.ARGB_8888).also { out ->
+                val canvas = Canvas(out)
                 val ground = stripes()
                 canvas.drawBitmap(ground, null, RectF(0f, 0f, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
                 val d = resources.displayMetrics.density
@@ -72,6 +75,13 @@ object Finishes {
                 p.color = s.ink(sw * 0.25f, sh * 0.5f); canvas.drawText("Aa", 10f, sh / 2 + 5f, p)
                 p.color = s.ink(sw * 0.75f, sh * 0.5f); canvas.drawText("Aa", sw / 2 + 10f, sh / 2 + 5f, p)
                 canvas.restore()
+            }
+
+            override fun onDraw(canvas: Canvas) {
+                val w = width.toFloat(); val h = height.toFloat(); if (w < 1f || h < 1f) return
+                val d = resources.displayMetrics.density
+                val pic = made?.takeIf { it.width == width && it.height == height } ?: paint(w, h).also { made = it }
+                canvas.drawBitmap(pic, 0f, 0f, null)
                 if (this@Tile.chosen) canvas.drawRoundRect(RectF(1.5f * d, 1.5f * d, w - 1.5f * d, h - 1.5f * d), 16f * d, 16f * d,
                     Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f * d; color = Kit.CHAMPAGNE })
             }

@@ -21,6 +21,8 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -75,10 +77,13 @@ class MainActivity : Activity(), ThreadView.Listener {
         // Visconti, always: the thread is drawn for the dark
         Kit.dark = true
         window.setDecorFitsSystemWindows(false)
-        window.statusBarColor = 0; window.navigationBarColor = 0
+        @Suppress("DEPRECATION")      // Android 15 and later leave the bars clear by themselves; 12 to 14 need telling
+        run { window.statusBarColor = 0; window.navigationBarColor = 0 }
         feel = Feel.get(this)
 
-        when (intent?.getStringExtra("seed")) {
+        // The emulator's walk speaks to Nodo through its intent. Google Play's version hears none of it,
+        // or any app on the phone could empty the thread or tie a knot
+        if (BuildConfig.DEBUG) when (intent?.getStringExtra("seed")) {
             "examples" -> Store.save(this, Store.examples())
             // Mechack's own case on the Fold: one knot on the thread
             "one" -> Store.save(this, mutableListOf(Knot(1, "Run bath", System.currentTimeMillis() + 50 * MIN)))
@@ -87,7 +92,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         take()
         // Test only (22 Nov 2026): the widget at the family's size matrix, written to files/matrix-<tag>-WxH.png,
         // and, with the examples, the picker's preview on the family's one canvas (960 px at 2.625 px per dp)
-        intent?.getStringExtra("matrix")?.let { tag ->
+        if (BuildConfig.DEBUG) intent?.getStringExtra("matrix")?.let { tag ->
             val ground = com.cerniera.kit.Ground.flat(0xFF1B211E.toInt())
             val now = System.currentTimeMillis()
             for (sz in listOf("192x164", "255x164", "255x267", "255x361", "128x267", "177x226", "177x300", "177x480", "385x226", "385x480", "560x300", "300x120", "110x110",
@@ -131,18 +136,25 @@ class MainActivity : Activity(), ThreadView.Listener {
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) root.post { redock() } }
         setContentView(root)
         thread.knots = knots
-        record()
-
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        if (BuildConfig.DEBUG) record()
+        root.viewTreeObserver.addOnGlobalLayoutListener { heedBack() }
         handle(intent)
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); NodoWidget.seatFrom(this, i); if (::thread.isInitialized) handle(i) }
 
-    /** From a notification (a knot's id), or the emulator's walk-through (open, add). */
+    /** From a notification or the widget: a knot's id. */
     private fun handle(i: Intent?) {
         i ?: return
+        if (BuildConfig.DEBUG && rehearse(i)) return
+        val id = i.getIntExtra("knot", -1)
+        if (id >= 0) root.post { knots.firstOrNull { it.id == id }?.let { tapped(it) } }
+    }
+
+    /** The emulator's walk-through (open, add, type and the rest), in debug builds only. True when it took the intent. */
+    private fun rehearse(i: Intent): Boolean {
+        val hooks = listOf("add", "age", "cue", "open", "type")
+        if (hooks.none { i.hasExtra(it) }) return false
         i.getStringExtra("add")?.let { s ->
             val p = read(s)
             knots += Knot(Store.newId(knots), p.text, p.due ?: System.currentTimeMillis() + HOUR, cue = p.cue).also { repeatFrom(it, p.repeat); it.weight = i.getIntExtra("weight", 1) }; changed()
@@ -151,10 +163,9 @@ class MainActivity : Activity(), ThreadView.Listener {
         if (i.hasExtra("age")) { Tenuta.age(this, i.getIntExtra("age", 0), if (i.hasExtra("returns")) i.getIntExtra("returns", 0) else null); Reminders.armReturn(this, knots); thread.kick() }
         // The emulator test sends a moment as the family's apps will
         i.getStringExtra("cue")?.let { what -> Cues.fire(this, what); join(); thread.kick() }
-        val id = i.getIntExtra("knot", -1)
         root.post {
             when {
-                id >= 0 -> knots.firstOrNull { it.id == id }?.let { tapped(it) }
+                i.getStringExtra("open") == "notice" -> locationNotice({}, {})
                 i.getStringExtra("open") == "settings" -> settings()
                 i.getStringExtra("open") == "widget" -> widgetSheet()
                 i.getStringExtra("open") == "scene" -> scene()
@@ -170,6 +181,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                 i.getStringExtra("open") == "next" -> knots.filter { it.done == null }.minByOrNull { it.due }?.let { tapped(it) }
             }
         }
+        return true
     }
 
     override fun onResume() {
@@ -237,15 +249,33 @@ class MainActivity : Activity(), ThreadView.Listener {
         }
     }
 
-    @Deprecated("Back closes what came forward")
-    override fun onBackPressed() {
+    // ---- Back closes what came forward -----------------------------------------------------
+
+    /** What Back would close now: the settings, the line being typed, or a knot's detail. */
+    private fun forward() = ::thread.isInitialized && (settingsSheet?.closing == false || tieField != null || (open != null && panelTransient))
+
+    private fun back() {
         when {
-            !::thread.isInitialized -> @Suppress("DEPRECATION") super.onBackPressed()
+            settingsSheet?.closing == false -> settingsSheet?.dismiss()
             tieField != null -> endTie()
             open != null && panelTransient -> closeDetail()
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
+
+    /** Android 13 and later: registered only while there is something to close, so otherwise Back shows home beneath as it goes. */
+    private var closes: Any? = null
+
+    /** Looked at after every layout, since whatever comes forward or goes away is laid out. */
+    private fun heedBack() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val held = closes as OnBackInvokedCallback?
+        if (forward() && held == null) closes = OnBackInvokedCallback { back(); root.post { heedBack() } }
+            .also { onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it) }
+        else if (!forward() && held != null) { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(held); closes = null }
+    }
+
+    @Deprecated("Android 12 only: later ones ask heedBack")
+    override fun onBackPressed() { if (forward()) back() else @Suppress("DEPRECATION") super.onBackPressed() }
 
     // ---- The thread's listener -------------------------------------------------------------
 
@@ -418,6 +448,8 @@ class MainActivity : Activity(), ThreadView.Listener {
         permits()
         if (k != null) changed()
         if (thread.lowerHalfFree()) showNext()
+        // The first knot tied is when a notification first means something: Android asks then, once
+        if (k != null && p.text.isNotEmpty() && !Store.askedNotes(this)) askNotes()
     }
 
     // ---- A knot's detail ------------------------------------------------------------------
@@ -672,7 +704,7 @@ class MainActivity : Activity(), ThreadView.Listener {
 
     override fun settings() {
         if (tieField != null) endTie()
-        settingsSheet = Sheet.show(this, "Nodo") { s ->
+        settingsSheet = Sheet.show(this, "Nodo", onClose = { root.post { heedBack() } }) { s ->
             // How it works (30 Nov 2026): folded, first in the sheet, rather than at its foot. The
             // thread's notes from the doctrine card join it; the doctrine now lives on the site only.
             s.body.addView(howItWorks("Tying, moving and finishing knots", listOf(
@@ -726,7 +758,10 @@ class MainActivity : Activity(), ThreadView.Listener {
                     row(Row(ctx, title, note, endValue(action, Kit.CHAMPAGNE)) { fixHome(p) })
                 }
                 val apps = knots.filter { it.waiting }.mapNotNull { k -> k.cue?.takeIf { it.startsWith("app:") }?.substringAfter('|') }.distinct()
-                row(Row(ctx, "Apps", if (apps.isEmpty()) "Type \"next time I open Spotify, add the album\" and the knot waits for that app. Fold Taskbar tells Nodo when it opens."
+                // Only Fold Taskbar can say when an app opens: without it Nodo doesn't offer to wait for one
+                val hears = Cues.hearsApps(ctx)
+                if (hears || apps.isNotEmpty()) row(Row(ctx, "Apps", if (!hears) "Waiting for " + apps.joinToString(", ") + ", but only Fold Taskbar can say when an app opens, and it isn't on this phone. Give the knot a time instead."
+                    else if (apps.isEmpty()) "Type \"next time I open Spotify, add the album\" and the knot waits for that app. Fold Taskbar tells Nodo when it opens."
                     else "Waiting for " + apps.joinToString(", ") + ". Fold Taskbar tells Nodo when one opens.", null))
             })
             order.at("On the home screen", Tier.LOOK)
@@ -739,6 +774,11 @@ class MainActivity : Activity(), ThreadView.Listener {
                     Toggle(ctx, Store.sound(ctx)) { Store.setSound(ctx, it); if (it) feel.tick() }))
                 row(Row(ctx, "Haptics", "The same moments, felt.", Toggle(ctx, Store.haptics(ctx)) { Store.setHaptics(ctx, it); if (it) feel.cinch() }))
             })
+            order.at("Privacy", Tier.NOTES)
+            s.body.addView(label("Privacy"))
+            s.body.addView(Card(ctx).apply {
+                row(Row(ctx, "Privacy policy", "Nodo has no internet access. Your knots stay on this phone, and in its backup if you keep one.", endValue("Read", Kit.CHAMPAGNE)) { privacy() })
+            })
         }
     }
 
@@ -748,7 +788,7 @@ class MainActivity : Activity(), ThreadView.Listener {
      * The widget: a live picture of it over a banded ground, then its look. With Fold Widgets
      * installed it follows Fold Widgets' look by default (finish, corners, glass images); otherwise,
      * or with following off, Nodo's own choices of the same: eleven finishes, four corners, an image for
-     * each screen's glass. Then the wallpaper permission and Add to home screen.
+     * each screen's glass. Then Add to home screen.
      */
     private fun widgetCard(into: LinearLayout) {
         val ctx = this
@@ -797,7 +837,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                 for ((screen, name) in listOf("cover" to "Cover screen image", "main" to "Main screen image")) {
                     val set = Look.ownImage(ctx, screen) != null
                     row(Row(ctx, name, if (set) "Your own image is used behind the glass on this screen"
-                        else "Uses the system wallpaper. On a live wallpaper, or if the glass shows the wrong picture, choose the image you see on this screen.",
+                        else "The glass takes your wallpaper's colours. Choose the image you use as this screen's wallpaper and the glass shows it.",
                         endValue(if (set) "Clear" else "Choose", Kit.CHAMPAGNE)) {
                         if (set) { Look.setOwnImage(ctx, screen, null); fill(); draw() }
                         else { pendingImage = screen; startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 20) }
@@ -809,14 +849,7 @@ class MainActivity : Activity(), ThreadView.Listener {
         refillLook = { fill(); draw() }
         into.addView(lookBox)
 
-        val seeing = com.cerniera.kit.Backdrop.canReadWallpaper()
-        // With Fold Widgets the glass reads the picture Fold Widgets hands over (26 Nov 2026): no ask here
         into.addView(Card(ctx).apply {
-            if (!Look.foldWidgets(ctx)) row(Row(ctx, "See the wallpaper", if (seeing) "The finishes read the wallpaper behind the widget: where Fold Widgets' live mode sees it, or from your first tap." else
-                "Vetro and Cristallo show the wallpaper itself only with all-files access, as in Fold Widgets. Without it they take its colours.",
-                endValue(if (seeing) "Allowed" else "Allow", if (seeing) Kit.MUTED else Kit.CHAMPAGNE)) {
-                if (!seeing) startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            })
             val wm = getSystemService(android.appwidget.AppWidgetManager::class.java)
             if (wm?.isRequestPinAppWidgetSupported == true) row(Row(ctx, "Add to home screen", "Your launcher asks where to put it.", endValue("Add", Kit.CHAMPAGNE)) {
                 wm.requestPinAppWidget(android.content.ComponentName(ctx, NodoWidget::class.java), null, null)
@@ -912,8 +945,17 @@ class MainActivity : Activity(), ThreadView.Listener {
         permit.visibility = if (permit.text.isEmpty() || knots.none { it.done == null }) View.GONE else View.VISIBLE
     }
 
+    /** Android's own question about notifications. False when it can't be put (allowed, or refused before). */
+    private fun askNotes(): Boolean {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return false
+        if (Store.askedNotes(this) && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) return false
+        Store.setAskedNotes(this)
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        return true
+    }
+
     private fun askPermits() {
-        if (!notificationsOn()) startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        if (!notificationsOn()) { if (!askNotes()) startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }
         else if (!Reminders.canExact(this)) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
     }
 
@@ -936,7 +978,49 @@ class MainActivity : Activity(), ThreadView.Listener {
         else { settingsSheet?.dismiss(); settings() }
     }
 
-    private fun askAlways() = requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), ASK_ALWAYS)
+    /** "Allow all the time", never before saying what it is for. */
+    private fun askAlways() = locationNotice(::askAndroid) { settingsSheet?.dismiss(); settings() }
+
+    /**
+     * Said before Android asks for location all the time (24 Dec 2026, as in Fold Widgets): what is
+     * read, when and why, and that it goes nowhere, with the way out as plain as the way on. Google
+     * Play requires it; it is fair to say it anyway.
+     */
+    private fun locationNotice(agree: () -> Unit, not: () -> Unit) {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+        var agreed = false
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(px(24), px(24), px(24), px(18))
+            addView(text("Location, all the time", 24f, Kit.INK, displayFace = true))
+            fun words(t: String) = addView(text(t, 14.5f, Kit.INK, 400).apply { setPadding(0, px(12), 0, 0) })
+            words("Nodo uses location data to tell when you're home, for knots that wait until then, even when the app is closed or not in use.")
+            words("It only reads the name of the Wi-Fi the phone joins, which Android counts as location. Where you are is never worked out, kept or sent: Nodo has no internet access.")
+            words("Android asks next: choose \"Allow all the time\". Without it, those knots come due when you open Nodo at home.")
+            addView(text("Privacy policy", 14f, Kit.CHAMPAGNE, 500).apply {
+                gravity = Gravity.CENTER_VERTICAL; minHeight = px(48); pressable(); setOnClickListener { privacy() }
+            })
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.END
+                addView(primary("Not now", filled = false) { dialog.dismiss() }, LinearLayout.LayoutParams(-2, -2))
+                addView(primary("Continue") { agreed = true; dialog.dismiss() }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = px(12) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
+        }
+        dialog.setContentView(ScrollView(this).apply {
+            background = rounded(Kit.SURFACE, px(24).toFloat(), Kit.HAIRLINE, px(1)); clipToOutline = true; isVerticalScrollBarEnabled = false; addView(page)
+        })
+        dialog.setOnDismissListener { if (!isFinishing) { if (agreed) agree() else not() } }
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+            // Sized to the window, so split screen and the cover keep it whole
+            setLayout(minOf(root.width - px(32), px(440)), -2)
+        }
+        dialog.show()
+    }
+
+    private fun privacy() { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://cerniera-studio.github.io/privacy/nodo.html"))) } }
+
+    private fun askAndroid() = requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), ASK_ALWAYS)
 
     private fun appSettings() = startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
 
@@ -969,6 +1053,8 @@ class MainActivity : Activity(), ThreadView.Listener {
     private var due = false; private var again = false
     /** Records soon. Asked again before then, it records once more after: the last state is always kept, and never put off for ever. */
     private fun write(after: Long) {
+        // It holds the words being typed, so only the emulator's builds ever write it down
+        if (!BuildConfig.DEBUG) return
         if (due) { again = true; return }
         due = true
         root.postDelayed({ due = false; writing.run(); if (again) { again = false; write(400) } }, after)

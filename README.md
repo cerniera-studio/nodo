@@ -22,3 +22,7 @@ reminder to arrive as a notification.
 
 Signed with a fixed, encrypted key in `signing/` so new builds install over old ones. Its password
 is the org secret `CERNIERA_SIGNING_PASSWORD`. Personal sideloading only: never use it for a store release.
+
+Google Play's version is the `release` build: shrunk, signed with an upload key from the repo's
+secrets (`RELEASE_*`), and without the emulator's hooks. `.github/play-gate.sh` reads Play's rules
+from the built app. Nodo has no internet access.

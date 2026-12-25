@@ -175,12 +175,104 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
-          script: bash .github/android16.sh
+          script: bash .github/android16.sh && bash .github/back.sh a16-apk/Nodo.apk
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android16
+          path: |
+            a16-*.png
+            android16*.txt
+            back*.png
+            back.txt
+
+  # Google Play (24 Dec 2026): the shrunk, signed bundle Play takes, its release lint, Play's rules read
+  # from the APK, then the shrunk app opened on Android 16 in the Fold's four shapes. Officina's APK
+  # above is untouched. Signed only once the four RELEASE_* secrets are set (Cielo's names); until then
+  # the bundle is built and checked but unsigned, with a warning.
+  play-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Unpack the upload key
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::warning::RELEASE_KEYSTORE_BASE64 isn't set, so this bundle is unsigned and can't be uploaded to Play"
+            exit 0
+          fi
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload.jks"
+          echo "RELEASE_STORE_FILE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+
+      - name: Tests, release lint, the bundle and its APK
+        env:
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set +e
+          gradle :app:testDebugUnitTest :app:lintVitalRelease :app:bundleRelease :app:assembleRelease --no-daemon 2>&1 | tee release.log
+          status=${PIPESTATUS[0]}
+          grep -E "^e: |What went wrong|^> [^T]|Could not|rror:|Missing class" release.log | grep -v "^> Task" | head -20 | while IFS= read -r line; do echo "::error::${line}"; done
+          exit $status
+
+      - name: Forget the upload key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/upload.jks"
+
+      - name: Play's rules
+        run: bash .github/play-gate.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nodo-play-bundle
+          path: |
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Nodo-release-lint
+          path: app/build/reports/lint-results-release*
+          if-no-files-found: ignore
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Open the Play build on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu guest -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none
+          disable-animations: true
+          script: bash .github/android16.sh play-test.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android16-play
           path: |
             a16-*.png
             android16*.txt
