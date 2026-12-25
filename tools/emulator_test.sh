@@ -125,6 +125,7 @@ adb shell dumpsys notification --noredact > notes.txt
 grep -q "Test knot from the emulator" notes.txt && note "Reminder arrived as a notification" || note "::error::the reminder did not arrive"
 
 # Before Android asks for location all the time, Nodo says what for
+adb shell cmd statusbar collapse; sleep 1
 for s in cover:320:823x1920 cover-turned:320:1920x823 main:280:1503x1568; do
   IFS=: read -r name den size <<< "$s"; adb shell wm density $den; adb shell wm size $size; sleep 3
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open notice; sleep 4; shot notice-$name
