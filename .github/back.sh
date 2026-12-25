@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Back closes what is open, not Nodo (24 Dec 2026, after Nodo's). An app built for Android 16 is
+# Back closes what is open, not Nodo (24 Dec 2026, after Abaco's). An app built for Android 16 is
 # never sent onBackPressed there. Settings and a knot's detail, on the cover and
 # the main screen: Back closes it with Nodo still up; Back again leaves Nodo. Debug build (its --es
 # hooks), Android 16.
