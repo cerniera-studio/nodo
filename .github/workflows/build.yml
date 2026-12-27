@@ -122,6 +122,7 @@ jobs:
             shapes.txt
             walk.txt
             hold.txt
+            proroga.txt
             lettera.txt
             pin-dialog.xml
             windows.txt
@@ -140,6 +141,7 @@ jobs:
             shapes.txt
             walk.txt
             hold.txt
+            proroga.txt
             lettera.txt
             pin-dialog.xml
             windows.txt
