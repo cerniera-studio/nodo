@@ -14,6 +14,8 @@ gathers against the crease in rosso until it is done or moved.
   ignore it. Tight comes back after 15 minutes, then 30, then every hour, until you tie it off or
   move it; at night it waits for 07:00 unless it was tied for that night. Knots that came due while
   the phone was off arrive together when it's back on.
+- **Later, where it fits.** A knot's notification offers Done, 15 min, and one more: When home if
+  you're out and home is set, Tomorrow 09:00 after 20:00, otherwise 1 hour (Proroga).
 - **Tap a knot** for Later, Weight, Repeat, Done and Untie. **Tap the name** for settings.
 
 Every build on `main` publishes a release with `Nodo.apk`; other branches publish a pre-release.

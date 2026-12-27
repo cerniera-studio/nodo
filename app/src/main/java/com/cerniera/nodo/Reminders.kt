@@ -13,8 +13,8 @@ import com.cerniera.kit.Kit
 /**
  * One system alarm per knot still to come. Exact when the phone allows it (Alarms & reminders,
  * SCHEDULE_EXACT_ALARM, granted once from Nodo's settings), otherwise the nearest the system will
- * give. When a knot comes due it arrives as a notification with Done and Later. What happens after
- * that is the knot's weight to decide (Tenuta): one more alarm, shared, brings ignored knots back.
+ * give. When a knot comes due it arrives as a notification with Done, 15 min and the Later that fits
+ * where you are and the hour (Proroga). What happens after that is the knot's weight to decide (Tenuta): one more alarm, shared, brings ignored knots back.
  */
 object Reminders {
     const val CHANNEL = "knots"
@@ -155,12 +155,14 @@ object Reminders {
     fun notify(c: Context, k: Knot, why: String? = null, together: Boolean = false) {
         channel(c)
         val nm = c.getSystemService(NotificationManager::class.java) ?: return
-        fun action(label: String, what: String, mins: Int = 0): Notification.Action {
+        fun action(label: String, what: String, mins: Int = 0, at: Long = 0L): Notification.Action {
             val pi = PendingIntent.getBroadcast(c, k.id * 8 + what.length + mins,
-                Intent(c, ActionReceiver::class.java).setAction(what).putExtra("id", k.id).putExtra("mins", mins),
+                Intent(c, ActionReceiver::class.java).setAction(what).putExtra("id", k.id).putExtra("mins", mins).putExtra("at", at),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             return Notification.Action.Builder(null, label, pi).build()
         }
+        val third = Proroga.fits(System.currentTimeMillis(), Cues.away(c))
+        android.util.Log.i("Nodo", "knot ${k.id} offers ${third.label}")
         val open = PendingIntent.getActivity(c, k.id, Intent(c, MainActivity::class.java).putExtra("knot", k.id)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(c, CHANNEL)
@@ -174,7 +176,11 @@ object Reminders {
             .setAutoCancel(true)
             .addAction(action("Done", ActionReceiver.DONE))
             .addAction(action("15 min", ActionReceiver.LATER, 15))
-            .addAction(action("1 hour", ActionReceiver.LATER, 60))
+            .addAction(when (third.kind) {
+                Proroga.Kind.HOME -> action(third.label, ActionReceiver.HOME)
+                Proroga.Kind.MORNING -> action(third.label, ActionReceiver.MORNING, at = third.at)
+                Proroga.Kind.HOUR -> action(third.label, ActionReceiver.LATER, 60)
+            })
             .apply { if (together) setGroup(GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY) }
             .build()
         runCatching { nm.notify(k.id, n) }.onFailure { android.util.Log.w("Nodo", "notify failed", it) }
@@ -232,6 +238,9 @@ class ActionReceiver : BroadcastReceiver() {
             when (i.action) {
                 DONE -> Store.done(knots, k)
                 LATER -> { k.due = snap(System.currentTimeMillis() + i.getIntExtra("mins", 15) * MIN, System.currentTimeMillis()); k.done = null }
+                MORNING -> { k.due = Proroga.morning(i.getLongExtra("at", 0L), System.currentTimeMillis()); k.done = null }
+                // Off the clock: it waits for home as if tied "when I'm home"
+                HOME -> { k.cue = Knot.HOME; k.done = null }
             }
             Store.save(c, knots)
         }
@@ -242,6 +251,8 @@ class ActionReceiver : BroadcastReceiver() {
     companion object {
         const val DONE = "com.cerniera.nodo.DONE"
         const val LATER = "com.cerniera.nodo.LATER"
+        const val MORNING = "com.cerniera.nodo.MORNING"
+        const val HOME = "com.cerniera.nodo.HOME"
     }
 }
 

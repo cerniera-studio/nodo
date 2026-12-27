@@ -14,6 +14,8 @@ class CueReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
+                // Proroga: a home by name, as if set there; "none" forgets it
+                i.getStringExtra("home")?.let { h -> Cues.homeNetwork(c); c.getSharedPreferences("place", Context.MODE_PRIVATE).edit().apply { if (h == "none") remove("home_wifi") else putString("home_wifi", h) }.commit() }
                 i.getStringExtra("app")?.let { Cues.fire(c, "app:$it") }
                 if (i.getStringExtra("place") == Knot.HOME) Cues.fire(c, Knot.HOME)
                 Store.outside()

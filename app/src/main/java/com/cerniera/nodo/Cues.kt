@@ -148,6 +148,20 @@ object Cues {
         else -> null
     }
 
+    /**
+     * Out, for certain (Proroga): home is known, its Wi-Fi would be noticed, and the phone isn't on
+     * it. On a Wi-Fi whose name is hidden from Nodo it can't be sure, so it doesn't say so.
+     */
+    @Suppress("DEPRECATION")
+    fun away(c: Context): Boolean {
+        val home = homeNetwork(c) ?: return false
+        if (problem(c) != null) return false
+        currentWifi(c)?.let { return it != home }
+        return runCatching {
+            c.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.supplicantState != android.net.wifi.SupplicantState.COMPLETED
+        }.getOrDefault(false)
+    }
+
     // ---- The backup: knots tied away from home, untied when Nodo opens at home -----------------
 
     private fun ids(c: Context, key: String) = prefs(c).getStringSet(key, emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()

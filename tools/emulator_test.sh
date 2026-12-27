@@ -19,6 +19,10 @@ adb shell am force-stop $PKG
 # Two hands on one thread (24 Dec 2026): first, as losing a knot is the worst Nodo can do
 bash tools/hold.sh || exit 1
 
+# Proroga (27 Dec 2026): the Later that fits, on the notification and in Nodo
+bash tools/proroga.sh || exit 1
+adb logcat -c
+
 # The example thread, in the four shapes (each with its detail open)
 adb shell am start -n $PKG/.MainActivity --es seed examples; sleep 5; shot home
 bash tools/shapes.sh

@@ -558,13 +558,18 @@ class MainActivity : Activity(), ThreadView.Listener {
 
         body.addView(label("Later"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        later(now).forEachIndexed { i, (name, t) ->
-            chips.addView(text(name, 13.5f, Kit.Fixed.IVORY, 400).apply {
-                setPadding(px(13), px(8), px(13), px(8))
-                background = rounded(0xFF101613.toInt(), px(18).toFloat(), withAlpha(Kit.Fixed.CHAMPAGNE, 0.18f), px(1))
-                pressable(); setOnClickListener { feel.tick(); k.due = snap(t, System.currentTimeMillis()); k.done = null; k.cue = null; changed() }
-            }, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = px(6) })
-        }
+        fun offer(name: String, go: () -> Unit) = chips.addView(text(name, 13.5f, Kit.Fixed.IVORY, 400).apply {
+            setPadding(px(13), px(8), px(13), px(8))
+            background = rounded(0xFF101613.toInt(), px(18).toFloat(), withAlpha(Kit.Fixed.CHAMPAGNE, 0.18f), px(1))
+            pressable(); setOnClickListener { feel.tick(); go(); k.done = null; changed() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { if (chips.childCount > 0) marginStart = px(6) })
+        // Proroga: home, once Nodo knows it. First when you're out; at home it means the next time you're back
+        val home = Cues.homeNetwork(this) != null && k.cue != Knot.HOME
+        val away = home && Cues.away(this)
+        fun offerHome() = offer(Proroga.WHEN_HOME) { k.cue = Knot.HOME }
+        if (away) offerHome()
+        later(now).forEach { (name, t) -> offer(name) { k.due = snap(t, System.currentTimeMillis()); k.cue = null } }
+        if (home && !away) offerHome()
         body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) })
 
         // Tenuta: what the weight means, in one quiet line. Turned, on either screen, it sits beside the
@@ -730,7 +735,7 @@ class MainActivity : Activity(), ThreadView.Listener {
                     endValue(if (exact) "Allowed" else "Allow", if (exact) Kit.MUTED else Kit.CHAMPAGNE)) {
                     if (!exact) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
                 })
-                row(Row(ctx, "Notifications", if (notes) "A knot reaching now says so, with Done and Later." else "Off: knots will come due silently.",
+                row(Row(ctx, "Notifications", if (notes) "A knot reaching now says so, with Done, 15 min and the Later that fits." else "Off: knots will come due silently.",
                     endValue(if (notes) "On" else "Turn on", if (notes) Kit.MUTED else Kit.CHAMPAGNE)) {
                     startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
                 })
@@ -757,6 +762,8 @@ class MainActivity : Activity(), ThreadView.Listener {
                     }
                     row(Row(ctx, title, note, endValue(action, Kit.CHAMPAGNE)) { fixHome(p) })
                 }
+                row(Row(ctx, "Later on a notification", (if (home == null) "The third button is tomorrow at 09:00 after 20:00, and 1 hour the rest of the day. Set home, and it's When home while you're out."
+                    else "The third button is When home while you're out, tomorrow at 09:00 after 20:00, and 1 hour the rest of the day."), null))
                 val apps = knots.filter { it.waiting }.mapNotNull { k -> k.cue?.takeIf { it.startsWith("app:") }?.substringAfter('|') }.distinct()
                 // Only Fold Taskbar can say when an app opens: without it Nodo doesn't offer to wait for one
                 val hears = Cues.hearsApps(ctx)
