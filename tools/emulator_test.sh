@@ -202,10 +202,11 @@ open('health.xml','w').write(re.sub(r'(name=\"folded_since\" value=\")(\d+)', la
     IFS=: read -r name den size <<< "$s"; adb shell wm density $den; adb shell wm size $size; sleep 3
     adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open next; sleep 4; shot spiegato-later-$name
   done
-  tap_text "Next unfold"; sleep 2; shot spiegato-chosen
+  # The screen's reader can come back empty while the thread is moving: asked again until the choice takes
+  for t in 1 2 3 4 5 6; do tap_text "Next unfold"; sleep 2; thread | grep -q "|unfold|Book the train" && break; done; shot spiegato-chosen
   thread | grep -q "|unfold|Book the train" && note "Spiegato: Later, Next unfold sets it" || note "::error::Spiegato: the chip did not set it: $(thread | grep -i train)"
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open settings; sleep 4
-  for i in 1 2; do adb shell input swipe 540 1700 540 700 300; sleep 1; done; shot spiegato-settings
+  adb shell input swipe 540 1500 540 900 800; sleep 1; shot spiegato-settings
   adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed examples; sleep 3
   adb shell settings delete secure enabled_accessibility_services; adb shell pm uninstall $FT >/dev/null
   adb shell wm density 320; adb shell wm size 823x1920; sleep 3
