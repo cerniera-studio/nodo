@@ -8,6 +8,8 @@ PKG=com.cerniera.nodo; FAIL=0
 out=back.txt; : > $out
 note() { echo "::notice::back $*" | tee -a $out; }
 fail() { echo "::error::back $*" | tee -a $out; FAIL=1; }
+# The emulator can drop off adb for a moment after android16.sh turns it: the examples were then never put in (31 Dec 2026)
+for t in $(seq 1 30); do [ "$(adb get-state 2>/dev/null)" = device ] && adb shell true 2>/dev/null </dev/null && break; sleep 2; done
 adb install -r "${1:-$(find a16-apk -name '*.apk' | head -1)}" >/dev/null
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS; adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow
 adb shell am start -W -n $PKG/.MainActivity --es seed examples >/dev/null </dev/null; sleep 6
