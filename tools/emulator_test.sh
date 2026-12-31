@@ -144,8 +144,20 @@ import sys, re, json, html
 m = re.search(r'name=\"knots\">(.*?)</string>', sys.stdin.read(), re.S)
 for k in json.loads(html.unescape(m.group(1))) if m else []: print(k['id'], k.get('cue', '-'), k['text'], sep='|')"; }
 thread | grep -q "|-|Next time I open Settings check the wifi" && note "Without Fold Taskbar, an app's knot is plain words" || note "::error::without Fold Taskbar: $(thread | grep -i wifi)"
+adb shell am start -n $PKG/.MainActivity --es add "'when I unfold, test the hinge'"; sleep 3
+thread | grep -q "|-|When I unfold, test the hinge" && note "Without Fold Taskbar, an unfold is plain words too" || note "::error::without Fold Taskbar: $(thread | grep -i hinge)"
 # With it, the knot waits, and the bar's word (through the provider, which checks who is calling) unties it
 FT=com.fergusonconsultancy.foldtaskbar
+# Work that needs both apps shares a branch name: off main, Fold Taskbar's newest build of the same branch is used if there is one
+if [ -z "$FT_URL" ] && [ "${GITHUB_REF_NAME:-main}" != main ]; then
+  FT_URL=$(curl -sSf "https://api.github.com/repos/cerniera-studio/fold-taskbar/releases?per_page=30" | python3 -c "
+import sys, json
+for r in json.load(sys.stdin):
+    if r['name'].endswith('($GITHUB_REF_NAME)'):
+        for a in r['assets']:
+            if a['name'] == 'FoldTaskbar.apk': print(a['browser_download_url']); sys.exit()")
+fi
+note "Fold Taskbar beside: ${FT_URL:-latest}"
 if curl -sSfL -o FoldTaskbar.apk "${FT_URL:-https://github.com/cerniera-studio/fold-taskbar/releases/latest/download/FoldTaskbar.apk}"; then
   adb shell wm density 280; adb shell wm size 1503x1568; sleep 3   # the bar shows on the main screen
   adb install -r -g FoldTaskbar.apk >/dev/null
@@ -157,6 +169,44 @@ if curl -sSfL -o FoldTaskbar.apk "${FT_URL:-https://github.com/cerniera-studio/f
   adb shell am start -a android.settings.SETTINGS; sleep 8
   thread | grep -q "|-|Check the router" && note "Opening it untied the knot, by way of the provider" || note "::error::opening Settings did not untie its knot: $(thread | grep -i router)"
   adb logcat -d | grep -iE "Nodo's knots are shared|moment app" | head -5 | sed 's/^/  /' >> walk.txt
+
+  # Spiegato (31 Dec 2026): a knot that waits for the next unfold. The emulator folds by changing size,
+  # as the Fold's display does; the bar's note of when it was folded is put back 40 minutes, not waited for
+  fold() { adb shell wm density 320; adb shell wm size 823x1920; sleep 5; }
+  unfold() { adb shell wm density 280; adb shell wm size 1503x1568; sleep 8; }
+  bar() { adb shell run-as $FT cat shared_prefs/fold_taskbar_log.xml | tr -d '\r' | sed 's/&#10;/\n/g' | grep -iE "nodo|started" | tail -6; }
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es add "'when I unfold, book the train'"; sleep 3
+  thread | grep -q "|unfold|Book the train" && note "Spiegato: the knot waits for the next unfold" || note "::error::Spiegato: $(thread | grep -i train)"
+  adb shell input keyevent KEYCODE_HOME; sleep 3
+  fold; unfold
+  thread | grep -q "|unfold|Book the train" && note "Spiegato: folded for seconds, it goes on waiting" || note "::error::Spiegato: a short fold untied it: $(thread | grep -i train)"
+  adb logcat -d -s Nodo:I | grep -q "unfolded after 0 min" && note "Spiegato: Nodo heard that short unfold" || note "::error::Spiegato: Nodo never heard the short unfold: $(bar)"
+  fold
+  adb shell run-as $FT cat shared_prefs/fold_taskbar_health.xml > health.xml
+  if grep -q folded_since health.xml; then
+    adb shell settings delete secure enabled_accessibility_services; adb shell am force-stop $FT; sleep 2
+    python3 -c "
+import re; s=open('health.xml').read()
+open('health.xml','w').write(re.sub(r'(name=\"folded_since\" value=\")(\d+)', lambda m: m[1]+str(int(m[2])-40*60000), s))"
+    adb push health.xml /data/local/tmp/health.xml >/dev/null; adb shell chmod 644 /data/local/tmp/health.xml
+    adb shell "cat /data/local/tmp/health.xml | run-as $FT sh -c 'cat > shared_prefs/fold_taskbar_health.xml'"
+    adb shell settings put secure enabled_accessibility_services $FT/$FT.TaskbarService; adb shell settings put secure accessibility_enabled 1; sleep 8
+    unfold; shot spiegato-arrives
+    thread | grep -q "|-|Book the train" && note "Spiegato: opened after 40 min folded, it came due (the bar restarted meanwhile)" || note "::error::Spiegato: a long fold did not untie it: $(thread | grep -i train) $(bar)"
+    adb shell dumpsys notification --noredact | grep -q "You've unfolded" && note "Spiegato: and said so" || note "::error::Spiegato: no notification"
+  else note "::error::Spiegato: the bar did not note the fold"; fi
+  # Next unfold among a knot's Later choices, in the four shapes, lit while it waits
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed none; sleep 3
+  adb shell am start -n $PKG/.MainActivity --es add "'book the train'"; sleep 3
+  for s in main-turned:280:1568x1503 main:280:1503x1568 cover-turned:320:1920x823 cover:320:823x1920; do
+    IFS=: read -r name den size <<< "$s"; adb shell wm density $den; adb shell wm size $size; sleep 3
+    adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open next; sleep 4; shot spiegato-later-$name
+  done
+  tap_text "Next unfold"; sleep 2; shot spiegato-chosen
+  thread | grep -q "|unfold|Book the train" && note "Spiegato: Later, Next unfold sets it" || note "::error::Spiegato: the chip did not set it: $(thread | grep -i train)"
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es open settings; sleep 4
+  for i in 1 2; do adb shell input swipe 540 1700 540 700 300; sleep 1; done; shot spiegato-settings
+  adb shell am force-stop $PKG; adb shell am start -n $PKG/.MainActivity --es seed examples; sleep 3
   adb shell settings delete secure enabled_accessibility_services; adb shell pm uninstall $FT >/dev/null
   adb shell wm density 320; adb shell wm size 823x1920; sleep 3
 else note "::error::Fold Taskbar's release could not be fetched"; fi

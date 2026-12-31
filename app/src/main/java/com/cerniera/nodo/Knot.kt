@@ -20,7 +20,8 @@ class Knot(
     var pending: Boolean = false,
     /**
      * Fluido (18 Nov 2026): a knot that waits for a moment rather than a time. [HOME] ("when I'm
-     * home"), or "app:<package>|<name>" ("when I open Spotify"). It unties itself when that moment
+     * home"), "app:<package>|<name>" ("when I open Spotify"), or [UNFOLD] ("when I unfold", Spiegato,
+     * 31 Dec 2026: the phone opened after [Cues.A_WHILE] folded). It unties itself when that moment
      * comes, and becomes an ordinary knot at now. Null: a knot in time.
      */
     var cue: String? = null,
@@ -31,11 +32,14 @@ class Knot(
 
     companion object {
         const val HOME = "home"
+        const val UNFOLD = "unfold"
         fun app(pkg: String, name: String) = "app:$pkg|$name"
         /** The package an app cue waits for, or null. */
         fun appOf(cue: String?) = cue?.takeIf { it.startsWith("app:") }?.removePrefix("app:")?.substringBefore('|')
-        /** "When you're home", "When you open Spotify". */
-        fun cueLine(cue: String) = if (cue == HOME) "When you're home" else "When you open " + cue.substringAfter('|')
+        /** "When you're home", "When you next unfold", "When you open Spotify". */
+        fun cueLine(cue: String) = when (cue) { HOME -> "When you're home"; UNFOLD -> "When you next unfold"; else -> "When you open " + cue.substringAfter('|') }
+        /** The same moment once it has come, for the notification. */
+        fun cueCame(cue: String) = when (cue) { HOME -> "You're home"; UNFOLD -> "You've unfolded"; else -> "Opened " + cue.substringAfter('|') }
 
         /*
          * Repeats. Stored as one word, with what it needs after a colon:

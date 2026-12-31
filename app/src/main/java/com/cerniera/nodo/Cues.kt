@@ -29,6 +29,9 @@ import android.net.wifi.WifiManager
  *    home, in case the phone didn't wake Nodo. Knots tied at home wait for the next arrival.
  *  - **An app.** The family's apps that can see the app in front (Fold Taskbar) ask Nodo which
  *    apps knots are waiting for ([CueProvider]) and tell it when one opens ([CueReceiver]).
+ *  - **The next unfold** (Spiegato, 31 Dec 2026). Fold Taskbar times how long the phone was folded
+ *    and says so when it is opened and unlocked; after [A_WHILE] or more, the knots that wait for
+ *    it come due. Opened sooner, they go on waiting.
  *
  * When a moment comes, each knot waiting for it arrives as a notification and moves to now on the
  * thread, an ordinary knot again.
@@ -67,6 +70,27 @@ object Cues {
     /** Whether anything on this phone can say when an app opens. Without it, a knot tied to one would wait for ever. */
     fun hearsApps(c: Context) = runCatching { c.packageManager.getPackageInfo(TELLER, 0) }.isSuccess
 
+    /** How long folded counts as a while (Mechack, 31 Dec 2026): a quick look at the big screen isn't settling down to it. */
+    const val A_WHILE = 30 * MIN
+
+    /**
+     * Whether an unfold can be heard: a phone with a hinge, and a Fold Taskbar that says it tells
+     * (older ones don't). Without either, a knot tied to one would wait for ever.
+     */
+    fun hearsUnfold(c: Context) = runCatching {
+        c.packageManager.getApplicationInfo(TELLER, PackageManager.GET_META_DATA).metaData?.getBoolean("com.cerniera.tells.unfold") == true && folds(c)
+    }.getOrDefault(false)
+
+    /** A hinge, by its sensor. The emulator that walks Nodo through its paces has none, and is let by. */
+    private fun folds(c: Context) = (BuildConfig.DEBUG && android.os.Build.HARDWARE == "ranchu") ||
+        c.getSystemService(android.hardware.SensorManager::class.java)?.getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null
+
+    /** The phone was opened after [folded] ms: knots waiting for that come due if it was a while. Returns how many. */
+    fun unfolded(c: Context, folded: Long): Int {
+        android.util.Log.i("Nodo", "unfolded after ${folded / MIN} min")
+        return if (folded >= A_WHILE) fire(c, Knot.UNFOLD) else 0
+    }
+
     private var known: List<Pair<String, String>> = emptyList()
     private var knownAt = 0L
 
@@ -95,7 +119,7 @@ object Cues {
     }.getOrNull()
 
     /**
-     * A moment has come: [what] is "home" or "app:<package>". Every open knot waiting for it is
+     * A moment has come: [what] is "home", "unfold" or "app:<package>". Every open knot waiting for it is
      * notified and moved to now. Returns how many.
      */
     fun fire(c: Context, what: String, only: Set<Int>? = null): Int = synchronized(Store) {
@@ -107,11 +131,10 @@ object Cues {
                 (cue == what || (what.startsWith("app:") && Knot.appOf(cue) == what.removePrefix("app:")))
         }
         if (due.isEmpty()) return@synchronized 0
-        due.forEach { k ->
-            val why = if (k.cue == Knot.HOME) "You're home" else "Opened " + k.cue!!.substringAfter('|')
-            k.cue = null; k.due = now
-            Reminders.notify(c, k, why)
-        }
+        val why = Knot.cueCame(due[0].cue!!)
+        due.forEach { it.cue = null; it.due = now }
+        // Several at one moment arrive together, with one buzz
+        Reminders.speak(c, due, "$why: ${due.size} knots") { why }
         Tenuta.said(c, due, now)
         Store.save(c, knots)
         android.util.Log.i("Nodo", "moment $what untied ${due.size} knot(s)")
@@ -120,6 +143,9 @@ object Cues {
 
     /** Packages that knots are waiting for, for the apps that can see what's in front. */
     fun waitingApps(c: Context): Set<String> = Store.load(c).mapNotNull { if (it.done == null) Knot.appOf(it.cue) else null }.toSet()
+
+    /** What Fold Taskbar should listen for: those apps, and the next unfold when a knot waits for it. */
+    fun waitingFor(c: Context): Set<String> = waitingApps(c) + if (Store.load(c).any { it.waiting && it.cue == Knot.UNFOLD }) setOf(Knot.UNFOLD) else emptySet()
 
     // ---- Home, by its Wi-Fi ------------------------------------------------------------------
 
@@ -237,9 +263,11 @@ class WifiReceiver : BroadcastReceiver() {
  * What Nodo shares, and only with the family's apps, known by their signing certificates (24 Dec
  * 2026; until then by name, and the list of apps with anyone):
  *  - `/apps`: one row (`package`) per app a knot is waiting for, never the words. Read by Fold
- *    Taskbar, so it tells Nodo only about apps that matter.
+ *    Taskbar, so it tells Nodo only about apps that matter. One more row, `unfold`, while a knot
+ *    waits for the next unfold.
  *  - `/next`: the knot that matters most, for Momento (Fold Widgets) and Diurno (Sveglia).
  *  - the call `front`, with a package: Fold Taskbar saying that app has opened.
+ *  - the call `unfold`, with milliseconds: Fold Taskbar saying the phone is open after so long folded.
  */
 class CueProvider : ContentProvider() {
     override fun onCreate() = true
@@ -253,18 +281,18 @@ class CueProvider : ContentProvider() {
         kin()
         if (uri.lastPathSegment == "next") return next()
         val out = MatrixCursor(arrayOf("package"))
-        context?.let { c -> Cues.waitingApps(c).forEach { out.addRow(arrayOf(it)) }; out.setNotificationUri(c.contentResolver, URI) }
+        context?.let { c -> Cues.waitingFor(c).forEach { out.addRow(arrayOf(it)) }; out.setNotificationUri(c.contentResolver, URI) }
         return out
     }
 
     /** Anything but null tells Fold Taskbar it was heard. */
     override fun call(method: String, arg: String?, extras: android.os.Bundle?): android.os.Bundle? {
-        if (method != "front" || arg == null) return null
+        if (arg == null || (method != "front" && method != Knot.UNFOLD)) return null
         kin()
         val c = context ?: return null
         // From here on as Nodo itself: the notification and the widget are its own
         val who = android.os.Binder.clearCallingIdentity()
-        try { if (Cues.fire(c, "app:$arg") > 0) Store.outside() } finally { android.os.Binder.restoreCallingIdentity(who) }
+        try { if ((if (method == Knot.UNFOLD) Cues.unfolded(c, arg.toLongOrNull() ?: 0L) else Cues.fire(c, "app:$arg")) > 0) Store.outside() } finally { android.os.Binder.restoreCallingIdentity(who) }
         return android.os.Bundle()
     }
 

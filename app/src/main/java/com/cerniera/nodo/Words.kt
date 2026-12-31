@@ -65,16 +65,26 @@ object Words {
      * open Spotify add the album". Rules only; the phone's model can take over later, with these as
      * the fallback. [app] is the app's name as typed, for the activity to find among installed apps.
      */
-    class Cued(val text: String, val home: Boolean, val app: String?)
+    class Cued(val text: String, val home: Boolean, val app: String?, val unfold: Boolean = false)
 
     private val HOME_RE = Regex("""(?:^|\s|,)(?:when|once|as\s+soon\s+as)\s+(?:i'm|i\s+am|i\s+get|i\s+arrive|i'm\s+back|i\s+get\s+back)\s+(?:back\s+)?home\b|(?:^|\s|,)(?:when|once)\s+i\s+get\s+in\b|(?:^|\s|,)(?:when|once)\s+(?:back\s+)?home\b""", I)
     private val APP_RE = Regex("""(?:^|\s|,)(?:when|next\s+time|the\s+next\s+time|whenever)\s+i(?:'m|\s+am)?\s+(?:open|opening|in|on|use|using|go\s+(?:in)?to)\s+([\w+.&'-]+(?-i:\s+[A-Z][\w+.&'-]*)?)""", I)
 
-    private class CueAt(val range: IntRange, val home: Boolean, val app: String?)
+    /**
+     * Spiegato (31 Dec 2026): "when I unfold", "next time I open the Fold", "at the next unfold". A
+     * tablecloth is unfolded too, and a phone book opened, so neither counts.
+     */
+    private const val THINGS = "the|my|a|an|this|that|these|those|some|his|her|our|your|their"
+    private const val PHONE = """(?:the|my)\s+(?:screen|fold(?!\s+(?:taskbar|motion|widgets)\b)|phone(?!\s+(?:app|apps|bill|box|case|contract|settings|book(?!\s+(?:$THINGS)))\b))"""
+    private val UNFOLD_RE = Regex("""(?:^|\s|,)(?:(?:when|once|as\s+soon\s+as|whenever|(?:the\s+)?next\s+time)\s+i\s+(?:next\s+)?(?:unfold(?:\s+(?:it|$PHONE)|(?!\s+(?:$THINGS)\b))|open\s+(?:up\s+)?$PHONE)|(?:(?:on|at)\s+)?(?:the|my)\s+next\s+unfold)\b""", I)
+
+    private class CueAt(val range: IntRange, val home: Boolean, val app: String?, val unfold: Boolean = false)
     private fun cueAt(typed: String): CueAt? {
         // Some keyboards curl the apostrophe in "I'm"
         val raw = typed.replace('’', '\'')
-        return HOME_RE.find(raw)?.let { CueAt(it.range, true, null) } ?: APP_RE.find(raw)?.let { CueAt(it.range, false, it.groupValues[1].trim()) }
+        return HOME_RE.find(raw)?.let { CueAt(it.range, true, null) }
+            ?: UNFOLD_RE.find(raw)?.let { CueAt(it.range, false, null, unfold = true) }
+            ?: APP_RE.find(raw)?.let { CueAt(it.range, false, it.groupValues[1].trim()) }
     }
 
     // Tidy the joins a moment leaves behind: "water the plants", not ", water the plants"
@@ -85,17 +95,18 @@ object Words {
 
     fun cue(raw: String): Cued {
         val c = cueAt(raw) ?: return Cued(raw, false, null)
-        return Cued(tidy(raw.removeRange(c.range)), c.home, c.app)
+        return Cued(tidy(raw.removeRange(c.range)), c.home, c.app, c.unfold)
     }
 
     /**
      * The whole line, read once: what the typing field shows as it is typed, and what is tied when
      * it is done, so the two can never differ. [app] turns an app's name as typed into its cue, or
-     * null when no such app is installed (the words are then left as they were).
+     * null when no such app is installed (the words are then left as they were). [unfold] says whether
+     * an unfold can be heard on this phone; where it can't, those words are left too.
      */
-    fun read(raw: String, now: Long, z: ZoneId = ZoneId.systemDefault(), app: (String) -> String? = { null }): Read {
+    fun read(raw: String, now: Long, z: ZoneId = ZoneId.systemDefault(), unfold: () -> Boolean = { false }, app: (String) -> String? = { null }): Read {
         val c = cueAt(raw)
-        val cue = c?.let { if (it.home) Knot.HOME else app(it.app!!) }
+        val cue = c?.let { if (it.home) Knot.HOME else if (it.unfold) Knot.UNFOLD.takeIf { unfold() } else app(it.app!!) }
         if (c == null || cue == null) return parse(raw, now, z).let { Read(it.text, it.due, null, it.repeat, it.spans) }
         val p = parse(raw.replaceRange(c.range, " ".repeat(c.range.count())), now, z)
         // A time given as well wins, as it always has

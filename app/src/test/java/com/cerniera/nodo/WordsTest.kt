@@ -170,6 +170,42 @@ class WordsTest {
         reads("next time I open Zebra add stripes", "Next time I open Zebra add stripes", null)
     }
 
+    // ---- Spiegato (31 Dec 2026): the next unfold ----------------------------------------------
+
+    private fun unfolds(line: String, on: Boolean = true) = Words.read(line, now, z, unfold = { on }) { null }
+
+    @Test fun whenIUnfold() {
+        for ((line, text) in listOf(
+            "when I unfold, book the train" to "Book the train",
+            "Book the train when I unfold" to "Book the train",
+            "when I next unfold book the train" to "Book the train",
+            "next time I unfold my phone book the train" to "Book the train",
+            "next time I open the Fold, book the train" to "Book the train",
+            "the next time I open up my phone, book the train" to "Book the train",
+            "book the train at the next unfold" to "Book the train",
+            "as soon as I unfold it, book the train" to "Book the train",
+        )) {
+            val r = unfolds(line)
+            assertEquals(line, Knot.UNFOLD, r.cue); assertEquals(line, text, r.text); assertEquals(line, null, r.due)
+        }
+        assertEquals("When you next unfold", Words.whenLine(Knot(1, "x", now, cue = Knot.UNFOLD), now, z))
+    }
+
+    @Test fun otherThingsUnfoldToo() {
+        for (line in listOf("Iron it when I unfold the tablecloth", "Look up Sam when I open the phone book", "Unfold the garden chairs", "Watch the story unfold"))
+            assertEquals(line, null, unfolds(line).cue)
+    }
+
+    @Test fun anUnfoldNobodyCanHearIsOnlyWords() {
+        val r = unfolds("when I unfold, book the train", on = false)
+        assertEquals(null, r.cue); assertEquals("when I unfold, book the train", r.text.replaceFirstChar { it.lowercase() })
+    }
+
+    @Test fun aTimeBesideTheUnfoldWins() {
+        val r = unfolds("when I unfold, book the train tomorrow 3")
+        assertEquals(null, r.cue); assertEquals(at(2026, 11, 15, 15, 0), r.due)
+    }
+
     @Test fun numbersThatAreNotTimes() {
         for (t in listOf("Buy 3 stamps", "Read 5 to 10 pages", "Book a table for 4", "Buy 1/2 cup sugar", "Buy 3 marbles", "Update the sat nav",
             "Meet at 5 Oak Street", "Night cream", "Run 3.75 km", "Half marathon training", "Quarter end report", "In case of rain bring a coat",
@@ -181,9 +217,9 @@ class WordsTest {
 
     /** The words are read again at every letter: no half-typed line may trip the reader. */
     @Test fun everyLetterOnTheWay() {
-        for (line in listOf("tonight at half 11, bins", "a week on friday quarter to 9 dentist", "in 2 hours 15 min eggs", "when I'm home, water the plants", "every tue & thu at 7am gym", "31/12/26 23:59 fireworks", "  tomorrow 3  ", "0/0 99:99 at 0 12am", "29 feb half 3"))
+        for (line in listOf("tonight at half 11, bins", "a week on friday quarter to 9 dentist", "in 2 hours 15 min eggs", "when I'm home, water the plants", "next time I open the Fold, book the train", "every tue & thu at 7am gym", "31/12/26 23:59 fireworks", "  tomorrow 3  ", "0/0 99:99 at 0 12am", "29 feb half 3"))
             for (i in 0..line.length) for (t in listOf(line.substring(0, i), line.substring(i))) {
-                val r = Words.read(t, now, z) { "app:x|$it" }
+                val r = Words.read(t, now, z, unfold = { true }) { "app:x|$it" }
                 assertEquals(t, true, r.spans.all { it.first >= 0 && it.last < t.length && !it.isEmpty() })
             }
     }
