@@ -339,7 +339,7 @@ class MainActivity : Activity(), ThreadView.Listener {
     private fun showKeys(f: View) { getSystemService(InputMethodManager::class.java)?.showSoftInput(f, 0) }
 
     /** The line, read: its words, its time or moment, its repeat. An app Nodo can't find leaves the words as they were. */
-    private fun read(raw: String) = Words.read(raw, System.currentTimeMillis()) { name -> Cues.findApp(this, name)?.let { Knot.app(it.first, it.second) } }
+    private fun read(raw: String) = Words.read(raw, System.currentTimeMillis(), unfold = { Cues.hearsUnfold(this) }) { name -> Cues.findApp(this, name)?.let { Knot.app(it.first, it.second) } }
 
     /** The words so far, for [k]: the knot slides to the moment they give, with a soft tick when it changes. */
     private fun heard(k: Knot, r: Words.Read) {
@@ -558,14 +558,16 @@ class MainActivity : Activity(), ThreadView.Listener {
 
         body.addView(label("Later"))
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun offer(name: String, lit: Boolean = false, go: () -> Unit) = chips.addView(chip(name) { feel.tick(); go(); k.done = null; changed() }.also { selectChip(it, lit) },
+            LinearLayout.LayoutParams(-2, -2).apply { if (chips.childCount > 0) marginStart = px(6) })
         later(now).forEachIndexed { i, (name, t) ->
-            chips.addView(text(name, 13.5f, Kit.Fixed.IVORY, 400).apply {
-                setPadding(px(13), px(8), px(13), px(8))
-                background = rounded(0xFF101613.toInt(), px(18).toFloat(), withAlpha(Kit.Fixed.CHAMPAGNE, 0.18f), px(1))
-                pressable(); setOnClickListener { feel.tick(); k.due = snap(t, System.currentTimeMillis()); k.done = null; k.cue = null; changed() }
-            }, LinearLayout.LayoutParams(-2, -2).apply { if (i > 0) marginStart = px(6) })
+            // Spiegato: beside the short waits, in sight on the cover, and lit while the knot waits for it
+            if (i == 2 && (k.cue == Knot.UNFOLD || Cues.hearsUnfold(this))) offer("Next unfold", lit = k.cue == Knot.UNFOLD) { k.cue = Knot.UNFOLD }
+            offer(name) { k.due = snap(t, System.currentTimeMillis()); k.cue = null }
         }
-        body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) })
+        // The chips' 48 dp for the finger reaches into the space round them, so the row stands no taller
+        body.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; overScrollMode = View.OVER_SCROLL_NEVER; addView(chips) },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = -px(6); bottomMargin = -px(6) })
 
         // Tenuta: what the weight means, in one quiet line. Turned, on either screen, it sits beside the
         // heading instead of under the choice, so Done is no further down than it was
@@ -763,6 +765,11 @@ class MainActivity : Activity(), ThreadView.Listener {
                 if (hears || apps.isNotEmpty()) row(Row(ctx, "Apps", if (!hears) "Waiting for " + apps.joinToString(", ") + ", but only Fold Taskbar can say when an app opens, and it isn't on this phone. Give the knot a time instead."
                     else if (apps.isEmpty()) "Type \"next time I open Spotify, add the album\" and the knot waits for that app. Fold Taskbar tells Nodo when it opens."
                     else "Waiting for " + apps.joinToString(", ") + ". Fold Taskbar tells Nodo when one opens.", null))
+                // Spiegato: the same, for the next unfold
+                val unfolds = Cues.hearsUnfold(ctx); val forUnfold = knots.count { it.waiting && it.cue == Knot.UNFOLD }
+                if (unfolds || forUnfold > 0) row(Row(ctx, "Unfolding", (if (forUnfold > 0) "$forUnfold waiting. " else "") +
+                    if (unfolds) "Type \"when I unfold, book the train\", or choose Next unfold in a knot's Later. It comes due when you open the phone after ${Cues.A_WHILE / MIN} minutes or more folded. Fold Taskbar tells Nodo."
+                    else "Only an up-to-date Fold Taskbar can say when the phone is unfolded. Update it, or give the knot a time instead.", null))
             })
             order.at("On the home screen", Tier.LOOK)
             s.body.addView(label("On the home screen"))

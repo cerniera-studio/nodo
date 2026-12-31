@@ -2,6 +2,13 @@
 
 Things the emulator can't show, checked by hand on the Galaxy Z Fold 8 Ultra. Officina reads this list; tick an item there, or here.
 
+## Spiegato (31 Dec 2026)
+
+- [ ] Tie "when I unfold, test" and fold the phone for over half an hour: it comes due as you open and unlock it, clear of Fold Motion's opening (needs the new Fold Taskbar as well)
+- [ ] The same, but fold it with the screen already off and leave it in a pocket: it still comes due on opening
+- [ ] Fold and open within a few minutes: the knot goes on waiting
+- [ ] A knot's Later offers Next unfold, on the cover and the main screen
+
 ## Readying for Google Play (25 Dec 2026)
 
 - [x] Nodo's widget looks as it did, in the same finish and glass as the Fold Widgets beside it

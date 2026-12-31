@@ -14,6 +14,10 @@ gathers against the crease in rosso until it is done or moved.
   ignore it. Tight comes back after 15 minutes, then 30, then every hour, until you tie it off or
   move it; at night it waits for 07:00 unless it was tied for that night. Knots that came due while
   the phone was off arrive together when it's back on.
+- **A knot can wait for a moment** instead of a time: "when I'm home", "next time I open Spotify", or
+  "when I unfold" (Spiegato, 31 Dec 2026), which comes due when the phone is opened after 30 minutes or
+  more folded. Next unfold is also among a knot's Later choices. The last two need Fold Taskbar, which
+  tells Nodo; without one that can, the words stay as typed and the choice isn't offered.
 - **Tap a knot** for Later, Weight, Repeat, Done and Untie. **Tap the name** for settings.
 
 Every build on `main` publishes a release with `Nodo.apk`; other branches publish a pre-release.
